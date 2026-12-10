@@ -1,0 +1,17 @@
+{
+  "name": "Game Task Tracker — Co-op RPG Quest Ledger",
+  "short_name": "QuestLog",
+  "description": "Open-source BYOK two-player RPG quest tracker connecting Obsidian, Google Drive, workouts, and nutrition.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1a1715",
+  "theme_color": "#1a1715",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "game-task-tracker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-10",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "triggers": {
+    "crons": ["0 6 * * *"]
+  }
+  // Ready for v0.1 (uncomment after creating a D1 database with `npx wrangler d1 create game-task-tracker-db`):
+  // "d1_databases": [
+  //   {
+  //     "binding": "DB",
+  //     "database_name": "game-task-tracker-db",
+  //     "database_id": "<your-database-id>"
+  //   }
+  // ]
+}

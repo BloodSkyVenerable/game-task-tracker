@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Game Task Tracker — Co-op RPG Quest Ledger</title>
+    <meta
+      name="description"
+      content="Open-source, Bring-Your-Own-Key RPG quest tracker connecting Obsidian, Google Drive, weightlifting, and nutrition on Cloudflare Workers."
+    />
+    <meta name="theme-color" content="#1a1715" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="QuestLog" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Silkscreen:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="masthead">
+        <div class="brand">
+          <img
+            src="/icon.svg"
+            alt="QuestLog Shield Crest"
+            class="brand-icon"
+            width="36"
+            height="36"
+          />
+          <div>
+            <div class="brand-title">Game Task Tracker</div>
+            <div class="brand-meta">v0.0.1 &middot; Cloudflare Workers Edge &middot; BYOK Open Source</div>
+          </div>
+        </div>
+        <nav class="masthead-links" aria-label="Primary links">
+          <a href="#party-preview" class="nav-link">Party Ledger</a>
+          <a href="#roadmap" class="nav-link">Roadmap</a>
+          <a
+            href="https://github.com/BloodSkyVenerable/game-task-tracker"
+            class="nav-link"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub Repo
+          </a>
+        </nav>
+      </header>
+
+      <main>
+        <section class="hero-panel" aria-labelledby="hero-heading">
+          <figure class="hero-art-frame">
+            <img
+              src="/assets/camp-hero.png"
+              alt="Two 16-bit pixel art adventurers—a knight with a sword and a scholar reading a glowing journal—resting beside a woodland campfire"
+              class="hero-art-img"
+              width="1344"
+              height="756"
+            />
+            <figcaption class="hero-art-caption">
+              <span>Two-Player Camp &middot; Pre-Alpha</span>
+              <span>Static Asset &middot; Edge Cached</span>
+            </figcaption>
+          </figure>
+
+          <div class="hero-content">
+            <span class="hero-kicker">Starter Deployment Ready</span>
+            <h1 id="hero-heading">Turn Daily Work Into a Two-Player RPG</h1>
+            <p class="hero-lead">
+              A lightweight website for iOS, Android, and desktop that syncs Obsidian notes via
+              Google Drive, strength workouts, and nutrition into shared quests, XP, pixel gear,
+              and weekly co-op boss fights—using your own API keys.
+            </p>
+
+            <div class="hero-actions">
+              <button type="button" id="ping-worker-btn" class="pixel-btn pixel-btn-primary">
+                Ping Live Worker API
+              </button>
+              <button type="button" id="simulate-sync-btn" class="pixel-btn pixel-btn-secondary">
+                Preview Daily Sync
+              </button>
+            </div>
+
+            <div id="worker-telemetry" class="telemetry-console" aria-live="polite">
+              <div class="telemetry-header">
+                <span class="telemetry-label">Cloudflare Worker Telemetry</span>
+                <span id="worker-status-badge" class="status-indicator">Checking...</span>
+              </div>
+              <dl class="telemetry-grid">
+                <div class="telemetry-item">
+                  <dt>Edge / Colo</dt>
+                  <dd id="telemetry-colo">--</dd>
+                </div>
+                <div class="telemetry-item">
+                  <dt>Daily Auto-Sync Cron</dt>
+                  <dd id="telemetry-cron">0 6 * * * (UTC)</dd>
+                </div>
+                <div class="telemetry-item">
+                  <dt>Server Time (UTC)</dt>
+                  <dd id="telemetry-time">--</dd>
+                </div>
+                <div class="telemetry-item">
+                  <dt>API Latency</dt>
+                  <dd id="telemetry-latency">--</dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+        </section>
+
+        <section id="party-preview" class="section-block" aria-labelledby="party-heading">
+          <div class="section-head">
+            <h2 id="party-heading">Two-Player Party Preview</h2>
+            <span class="section-note">Interactive UI preview (D1 &amp; live connectors ship in v0.1–v0.3)</span>
+          </div>
+
+          <div class="boss-panel" aria-live="polite">
+            <div class="boss-top">
+              <span class="boss-name">Weekly Raid Boss: Ironclad Procrastination Golem</span>
+              <span id="boss-hp-label" class="boss-hp-text">1,240 / 2,000 HP</span>
+            </div>
+            <div class="bar-track" role="progressbar" aria-label="Weekly raid boss health" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="1240" id="boss-hp-bar-wrap">
+              <div id="boss-hp-fill" class="bar-fill bar-fill-boss" style="width: 62%"></div>
+            </div>
+            <p class="boss-subline">
+              Every completed Obsidian note, training session, or calorie target deals combined
+              party damage. Click <strong>Preview Daily Sync</strong> above to watch a sample sync hit the boss.
+            </p>
+          </div>
+
+          <div class="party-grid">
+            <article class="adventurer-ledger" id="player-a-card">
+              <div class="adventurer-header">
+                <div class="adventurer-identity">
+                  <div class="avatar-badge avatar-vanguard" aria-hidden="true">P1</div>
+                  <div>
+                    <h3 class="adventurer-name">Adventurer A</h3>
+                    <div class="adventurer-class">Iron Vanguard &middot; Hevy + Obsidian</div>
+                  </div>
+                </div>
+                <span class="level-tag" id="player-a-level">LVL 7</span>
+              </div>
+
+              <div class="xp-block">
+                <div class="xp-labels">
+                  <span>Experience</span>
+                  <span id="player-a-xp-text">420 / 600 XP</span>
+                </div>
+                <div class="bar-track">
+                  <div id="player-a-xp-fill" class="bar-fill bar-fill-xp" style="width: 70%"></div>
+                </div>
+              </div>
+
+              <div class="stat-line" aria-label="Adventurer A RPG stats">
+                <div>
+                  <span class="stat-cell-label">STR</span>
+                  <span class="stat-cell-val">18</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">END</span>
+                  <span class="stat-cell-val">12</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">VIT</span>
+                  <span class="stat-cell-val">14</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">INT</span>
+                  <span class="stat-cell-val">11</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">WIS</span>
+                  <span class="stat-cell-val">9</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">DIS</span>
+                  <span class="stat-cell-val">15</span>
+                </div>
+              </div>
+
+              <div class="gear-row">
+                <span class="gear-label">Equipped Cosmetics (ComfyUI Pack v0)</span>
+                <span class="gear-items">Tempered Iron Pauldrons &middot; Crimson Travel Cloak</span>
+              </div>
+
+              <ul class="quest-list" aria-label="Sample quests for Adventurer A">
+                <li class="quest-row">
+                  <span class="quest-source">[HEVY]</span>
+                  <span>Upper Body Push — 14 sets logged</span>
+                  <span class="quest-xp">+110 XP</span>
+                </li>
+                <li class="quest-row">
+                  <span class="quest-source">[DRIVE]</span>
+                  <span>Obsidian Weekly Review note updated</span>
+                  <span class="quest-xp">+65 XP</span>
+                </li>
+              </ul>
+            </article>
+
+            <article class="adventurer-ledger" id="player-b-card">
+              <div class="adventurer-header">
+                <div class="adventurer-identity">
+                  <div class="avatar-badge avatar-archivist" aria-hidden="true">P2</div>
+                  <div>
+                    <h3 class="adventurer-name">Adventurer B</h3>
+                    <div class="adventurer-class">Rune Archivist &middot; Docs + Nutrition</div>
+                  </div>
+                </div>
+                <span class="level-tag" id="player-b-level">LVL 7</span>
+              </div>
+
+              <div class="xp-block">
+                <div class="xp-labels">
+                  <span>Experience</span>
+                  <span id="player-b-xp-text">485 / 600 XP</span>
+                </div>
+                <div class="bar-track">
+                  <div id="player-b-xp-fill" class="bar-fill bar-fill-xp" style="width: 81%"></div>
+                </div>
+              </div>
+
+              <div class="stat-line" aria-label="Adventurer B RPG stats">
+                <div>
+                  <span class="stat-cell-label">STR</span>
+                  <span class="stat-cell-val">11</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">END</span>
+                  <span class="stat-cell-val">15</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">VIT</span>
+                  <span class="stat-cell-val">16</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">INT</span>
+                  <span class="stat-cell-val">17</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">WIS</span>
+                  <span class="stat-cell-val">14</span>
+                </div>
+                <div>
+                  <span class="stat-cell-label">DIS</span>
+                  <span class="stat-cell-val">16</span>
+                </div>
+              </div>
+
+              <div class="gear-row">
+                <span class="gear-label">Equipped Cosmetics (ComfyUI Pack v0)</span>
+                <span class="gear-items">Hood of Focus &middot; Lantern-Bound Tome</span>
+              </div>
+
+              <ul class="quest-list" aria-label="Sample quests for Adventurer B">
+                <li class="quest-row">
+                  <span class="quest-source">[DOCS]</span>
+                  <span>Architecture Spec &middot; +820 words drafted</span>
+                  <span class="quest-xp">+95 XP</span>
+                </li>
+                <li class="quest-row">
+                  <span class="quest-source">[KCAL]</span>
+                  <span>Hit protein &amp; calorie target (5-day streak)</span>
+                  <span class="quest-xp">+80 XP</span>
+                </li>
+              </ul>
+            </article>
+          </div>
+
+          <div class="sync-feed">
+            <h3 class="sync-feed-title">Recent Sync &amp; Combat Log</h3>
+            <ul id="sync-feed-list" class="sync-feed-list" aria-live="polite">
+              <li class="sync-feed-item">
+                <span><span class="sync-feed-tag">[PREVIEW]</span> Adventurer B hit calorie &amp; macro goal &mdash; dealt 80 DMG to Raid Boss.</span>
+                <span>06:00 UTC</span>
+              </li>
+              <li class="sync-feed-item">
+                <span><span class="sync-feed-tag">[PREVIEW]</span> Adventurer A logged 14 strength sets &mdash; dealt 110 DMG to Raid Boss.</span>
+                <span>Yesterday</span>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section id="roadmap" class="section-block" aria-labelledby="roadmap-heading">
+          <div class="section-head">
+            <h2 id="roadmap-heading">Build Roadmap</h2>
+            <span class="section-note">Zero-cost Cloudflare free tier &middot; Scales whenever needed</span>
+          </div>
+
+          <ol class="roadmap-list">
+            <li class="roadmap-step is-active">
+              <span class="roadmap-version">v0.0</span>
+              <div class="roadmap-desc">
+                <strong>Cloudflare Workers + Static Assets + Daily Cron Skeleton</strong>
+                <span>Mobile-first PWA shell, live Worker API telemetry, and daily UTC sync trigger.</span>
+              </div>
+              <span class="roadmap-state">Live Now</span>
+            </li>
+            <li class="roadmap-step">
+              <span class="roadmap-version">v0.1</span>
+              <div class="roadmap-desc">
+                <strong>Two-Player Party Auth &amp; Cloudflare D1 SQLite</strong>
+                <span>Persistent character sheets, quest history, encrypted BYOK key vault, and party invite code.</span>
+              </div>
+              <span class="roadmap-state">Up Next</span>
+            </li>
+            <li class="roadmap-step">
+              <span class="roadmap-version">v0.2</span>
+              <div class="roadmap-desc">
+                <strong>Obsidian + Google Drive / Docs / Sheets Connector</strong>
+                <span>Automated daily scans of Drive-synced Markdown vaults, checkboxes, and document milestones.</span>
+              </div>
+              <span class="roadmap-state">Planned</span>
+            </li>
+            <li class="roadmap-step">
+              <span class="roadmap-version">v0.3</span>
+              <div class="roadmap-desc">
+                <strong>Hevy, Nutrition Bridge &amp; Google AI Studio Quest Judge</strong>
+                <span>Deterministic fitness scoring paired with Gemini structured JSON quest evaluation (plus OpenAI/Ollama presets).</span>
+              </div>
+              <span class="roadmap-state">Planned</span>
+            </li>
+            <li class="roadmap-step">
+              <span class="roadmap-version">v0.4</span>
+              <div class="roadmap-desc">
+                <strong>ComfyUI Pixel Armor &amp; Raid Boss Progression</strong>
+                <span>Layered paper-doll cosmetics, crafting materials, and seasonal co-op boss encounters.</span>
+              </div>
+              <span class="roadmap-state">Planned</span>
+            </li>
+          </ol>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <span>Game Task Tracker &middot; Open-Source BYOK Co-op RPG</span>
+        <span class="footer-tip">Phone tip: Share &rarr; Add to Home Screen (iOS) or Install App (Android)</span>
+      </footer>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
