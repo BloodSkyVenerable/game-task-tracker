@@ -101,7 +101,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.1"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.2"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {
@@ -121,11 +121,13 @@ async function pingWorkerStatus() {
     if (dbEl) {
       const db = data.database;
       if (!db || !db.bound) {
-        dbEl.textContent = "Not bound yet (Step 1.2)";
+        dbEl.textContent = "Not bound yet";
+      } else if (db.error) {
+        dbEl.textContent = `Error: ${db.error}`;
       } else if (db.migrated) {
         dbEl.textContent = `Connected (${db.tablesCount}/${db.expectedTables} tables)`;
       } else {
-        dbEl.textContent = "Bound (needs migration)";
+        dbEl.textContent = `Bound (${db.tablesCount}/${db.expectedTables} tables)`;
       }
     }
   } catch (err) {

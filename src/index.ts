@@ -49,7 +49,7 @@ export default {
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.1.1",
+        version: "0.1.2",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {

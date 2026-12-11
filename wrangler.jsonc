@@ -14,13 +14,14 @@
   },
   "triggers": {
     "crons": ["0 6 * * *"]
-  }
-  // Ready for v0.1 (uncomment after creating a D1 database with `npx wrangler d1 create game-task-tracker-db`):
-  // "d1_databases": [
-  //   {
-  //     "binding": "DB",
-  //     "database_name": "game-task-tracker-db",
-  //     "database_id": "<your-database-id>"
-  //   }
-  // ]
+  },
+  // Replace database_id with your own UUID from `npx wrangler d1 create game-task-tracker-db` when self-hosting.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "game-task-tracker-db",
+      "database_id": "e66158f1-3740-4179-9276-f03c59bd0312",
+      "migrations_dir": "migrations"
+    }
+  ]
 }
