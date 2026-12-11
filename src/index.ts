@@ -1,5 +1,8 @@
+import { checkDatabaseStatus } from "./db";
+
 export interface Env {
   ASSETS: Fetcher;
+  DB?: D1Database;
 }
 
 interface RequestWithCf extends Request {
@@ -32,12 +35,21 @@ export default {
       });
     }
 
+    if (url.pathname === "/api/db-check" && request.method === "GET") {
+      const database = await checkDatabaseStatus(env.DB);
+      return jsonResponse({
+        ok: true,
+        database,
+      });
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
+      const database = await checkDatabaseStatus(env.DB);
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.0.1",
+        version: "0.1.1",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {
@@ -45,6 +57,7 @@ export default {
           country: cf?.country ?? "LOCAL",
           city: cf?.city ?? null,
         },
+        database,
         dailySync: {
           cron: "0 6 * * *",
           timezone: "UTC",
@@ -52,10 +65,11 @@ export default {
         },
         partyMode: "2-player co-op & rivalry (BYOK)",
         connectors: {
-          obsidianDrive: "planned",
+          notion: "planned (Quest Board)",
+          obsidianDrive: "planned (Zettelkasten Skill Book)",
           googleDocsSheets: "planned",
           hevyTraining: "planned",
-          nutritionBridge: "planned",
+          nutritionBridge: "planned (iOS/Android Health Webhook)",
           aiJudge: "planned (BYOK Gemini / OpenAI / Ollama)",
         },
       });

@@ -5,6 +5,7 @@ const coloEl = document.getElementById("telemetry-colo");
 const cronEl = document.getElementById("telemetry-cron");
 const timeEl = document.getElementById("telemetry-time");
 const latencyEl = document.getElementById("telemetry-latency");
+const dbEl = document.getElementById("telemetry-db");
 
 const bossHpLabel = document.getElementById("boss-hp-label");
 const bossHpFill = document.getElementById("boss-hp-fill");
@@ -100,7 +101,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.0.1"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.1"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {
@@ -116,6 +117,16 @@ async function pingWorkerStatus() {
     }
     if (latencyEl) {
       latencyEl.textContent = `${elapsedMs} ms`;
+    }
+    if (dbEl) {
+      const db = data.database;
+      if (!db || !db.bound) {
+        dbEl.textContent = "Not bound yet (Step 1.2)";
+      } else if (db.migrated) {
+        dbEl.textContent = `Connected (${db.tablesCount}/${db.expectedTables} tables)`;
+      } else {
+        dbEl.textContent = "Bound (needs migration)";
+      }
     }
   } catch (err) {
     statusBadge.textContent = "OFFLINE / LOCAL PREVIEW";
