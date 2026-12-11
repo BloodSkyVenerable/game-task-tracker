@@ -53,10 +53,20 @@ curl "http://127.0.0.1:8787/__scheduled?cron=0+6+*+*+*"
 
 ---
 
+## Planning Documentation
+
+Design specs live in [`docs/`](docs/README.md) and are synced to the project's Google Drive folder:
+- [01 — Game Design & RPG Mechanics](docs/01-game-design-doc.md)
+- [02 — Integrations & BYOK AI Judge Spec](docs/02-integrations-and-ai-spec.md)
+- [03 — System Architecture & Cloudflare D1 Schema](docs/03-architecture-and-d1-schema.md)
+- [04 — ComfyUI Pixel-Art Asset Pipeline](docs/04-comfyui-asset-pipeline.md)
+
+---
+
 ## Roadmap
 
 - **`v0.0` (Current):** Cloudflare Workers hosting, static asset pipeline, PWA shell, live `/api/status`, daily cron skeleton.
-- **`v0.1`:** Two-player party setup + Cloudflare D1 SQLite persistence + encrypted BYOK settings vault.
-- **`v0.2`:** Google Drive bridge for Obsidian vaults, Google Docs, and Google Sheets quest tracking.
-- **`v0.3`:** Hevy workouts, nutrition/health bridge, and Google AI Studio (Gemini) structured JSON quest judge (+ OpenAI/Ollama presets).
-- **`v0.4`:** ComfyUI pre-generated pixel-art armor sets, paper-doll layering, crafting materials, and weekly co-op raid bosses.
+- **`v0.1`:** Google Sign-In (OAuth) + Party Invite Code + Cloudflare D1 SQLite persistence + encrypted BYOK settings vault + Hardcore HP & Stat-Driven Weekly Challenges.
+- **`v0.2`:** Notion Quest Board (`data_source_id`) + Obsidian Zettelkasten Skill Book (via Google Drive) + Google Docs/Sheets connectors.
+- **`v0.3`:** Hevy/Strava workouts, iOS/Android nutrition & health bridge, and Google AI Studio (Gemini) structured JSON quest evaluation (+ OpenAI/Ollama presets).
+- **`v0.4`:** ComfyUI pre-generated pixel-art pure cosmetics, unlock progression, and release asset packs.
