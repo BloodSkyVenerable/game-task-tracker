@@ -5,6 +5,12 @@ import {
   handleGoogleAuthCallback,
   handleGoogleAuthStart,
 } from "./auth";
+import {
+  handleDeleteConnection,
+  handleListConnections,
+  handleRotateHealthWebhook,
+  handleSaveConnection,
+} from "./connections";
 import { checkDatabaseStatus } from "./db";
 import {
   handleCreateParty,
@@ -96,6 +102,27 @@ export default {
       return handleUpdateProfile(request, env);
     }
 
+    if (url.pathname === "/api/connections" && request.method === "GET") {
+      return handleListConnections(request, env);
+    }
+
+    if (
+      url.pathname === "/api/connections/health_webhook/rotate" &&
+      request.method === "POST"
+    ) {
+      return handleRotateHealthWebhook(request, env);
+    }
+
+    const connMatch = url.pathname.match(/^\/api\/connections\/([a-z_]+)$/);
+    if (connMatch) {
+      if (request.method === "PUT") {
+        return handleSaveConnection(request, env, connMatch[1]);
+      }
+      if (request.method === "DELETE") {
+        return handleDeleteConnection(request, env, connMatch[1]);
+      }
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
       const database = await checkDatabaseStatus(env.DB);
@@ -103,7 +130,7 @@ export default {
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.1.4",
+        version: "0.1.5",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {

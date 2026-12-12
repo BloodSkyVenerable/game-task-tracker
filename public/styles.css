@@ -1104,6 +1104,110 @@ h2 {
   color: var(--emerald-bright);
 }
 
+/* BYOK Key Vault */
+select.pixel-input {
+  appearance: auto;
+  cursor: pointer;
+}
+
+.vault-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+}
+
+.vault-card {
+  background-color: var(--bg-parchment);
+  color: var(--ink-espresso);
+  border: 2px solid var(--border-parchment);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  box-shadow: var(--shadow-parchment);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vault-card[hidden] {
+  display: none;
+}
+
+.vault-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--border-parchment);
+}
+
+.vault-card-head h3 {
+  margin: 0;
+  font-family: var(--font-pixel);
+  font-size: 0.92rem;
+  color: var(--ink-espresso);
+}
+
+.vault-status-badge {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-parchment);
+  white-space: nowrap;
+}
+
+.vault-status-badge.is-active {
+  background-color: rgba(46, 125, 82, 0.16);
+  border-color: var(--emerald);
+  color: var(--emerald);
+}
+
+.vault-status-badge.is-idle {
+  background-color: var(--bg-parchment-dim);
+  color: var(--ink-umber);
+}
+
+.vault-key-note {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink-umber);
+}
+
+.vault-endpoint-box,
+.vault-secret-reveal {
+  background-color: var(--bg-timber);
+  color: var(--ink-cream);
+  border: 2px solid var(--ink-espresso);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vault-secret-reveal {
+  border-color: var(--gold);
+}
+
+.vault-mono-line {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--gold-bright);
+  word-break: break-all;
+}
+
+.vault-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+}
+
 /* Responsive Breakpoints */
 @media (min-width: 780px) {
   .page-shell {
@@ -1117,7 +1221,8 @@ h2 {
   }
 
   .party-grid,
-  .party-setup-grid {
+  .party-setup-grid,
+  .vault-grid {
     grid-template-columns: 1fr 1fr;
   }
 }

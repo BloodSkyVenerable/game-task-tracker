@@ -36,11 +36,12 @@
           />
           <div>
             <div class="brand-title">Game Task Tracker</div>
-            <div class="brand-meta">v0.1.4 &middot; Cloudflare Workers Edge &middot; BYOK Open Source</div>
+            <div class="brand-meta">v0.1.5 &middot; Cloudflare Workers Edge &middot; BYOK Open Source</div>
           </div>
         </div>
         <nav class="masthead-links" aria-label="Primary links">
           <a href="#party-preview" class="nav-link">Party Ledger</a>
+          <a href="#byok-vault" id="nav-vault-link" class="nav-link" hidden>BYOK Vault</a>
           <a href="#roadmap" class="nav-link">Roadmap</a>
           <a
             href="https://github.com/BloodSkyVenerable/game-task-tracker"
@@ -300,6 +301,14 @@
             </ul>
           </div>
           </div>
+        </section>
+
+        <section id="byok-vault" class="section-block" aria-labelledby="vault-heading" hidden>
+          <div class="section-head">
+            <h2 id="vault-heading">BYOK Key Vault</h2>
+            <span class="section-note">AES-GCM-256 encrypted in Cloudflare D1 &middot; Private to your account only</span>
+          </div>
+          <div id="vault-grid" class="vault-grid"></div>
         </section>
 
         <section id="roadmap" class="section-block" aria-labelledby="roadmap-heading">

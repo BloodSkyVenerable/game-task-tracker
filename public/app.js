@@ -15,12 +15,25 @@ const partySectionNoteEl = document.getElementById("party-section-note");
 const partyLiveRoot = document.getElementById("party-live-root");
 const partyDemoRoot = document.getElementById("party-demo-root");
 
+const navVaultLink = document.getElementById("nav-vault-link");
+const byokVaultSection = document.getElementById("byok-vault");
+const vaultGrid = document.getElementById("vault-grid");
+
 const bossHpLabel = document.getElementById("boss-hp-label");
 const bossHpFill = document.getElementById("boss-hp-fill");
 const bossHpBarWrap = document.getElementById("boss-hp-bar-wrap");
 const syncFeedList = document.getElementById("sync-feed-list");
 
 const PENDING_INVITE_KEY = "gtt_pending_invite";
+
+const AI_PRESET_DEFAULTS = {
+  google_ai_studio: { label: "Google AI Studio (Gemini)", model: "gemini-2.5-flash", baseUrl: "" },
+  openai: { label: "OpenAI", model: "gpt-4o-mini", baseUrl: "" },
+  anthropic: { label: "Anthropic (Claude)", model: "claude-3-5-haiku-latest", baseUrl: "" },
+  openrouter: { label: "OpenRouter", model: "google/gemini-2.5-flash", baseUrl: "https://openrouter.ai/api/v1" },
+  groq: { label: "Groq", model: "llama-3.3-70b-versatile", baseUrl: "https://api.groq.com/openai/v1" },
+  ollama: { label: "Ollama / Self-Hosted Tunnel", model: "llama3.2", baseUrl: "https://ollama.example.com/v1" },
+};
 
 const playerState = {
   a: {
@@ -940,6 +953,716 @@ async function loadPartyState(currentUser) {
   }
 }
 
+function createVaultCardShell(titleText, subtitleText, conn) {
+  const card = document.createElement("article");
+  card.className = "vault-card";
+
+  const head = document.createElement("div");
+  head.className = "vault-card-head";
+
+  const titleWrap = document.createElement("div");
+  const title = document.createElement("h3");
+  title.textContent = titleText;
+  const sub = document.createElement("div");
+  sub.className = "adventurer-class";
+  sub.textContent = subtitleText;
+  titleWrap.append(title, sub);
+
+  const badge = document.createElement("span");
+  badge.className = `vault-status-badge ${conn.configured ? "is-active" : "is-idle"}`;
+  if (conn.configured && conn.keyHint) {
+    badge.textContent = `Saved (${conn.keyHint})`;
+  } else if (conn.configured) {
+    badge.textContent = "Configured";
+  } else {
+    badge.textContent = "Not Set";
+  }
+
+  head.append(titleWrap, badge);
+  card.append(head);
+  return { card, badge };
+}
+
+function createField(id, labelText, opts = {}) {
+  const group = document.createElement("div");
+  group.className = "field-group";
+
+  const label = document.createElement("label");
+  label.className = "field-label";
+  label.htmlFor = id;
+  label.textContent = labelText;
+
+  let control;
+  if (opts.tag === "select") {
+    control = document.createElement("select");
+    control.className = "pixel-input";
+    for (const [val, text] of opts.options || []) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = text;
+      control.append(opt);
+    }
+    if (opts.value !== undefined) control.value = String(opts.value);
+  } else {
+    control = document.createElement("input");
+    control.type = opts.type || "text";
+    control.className = "pixel-input";
+    if (opts.placeholder) control.placeholder = opts.placeholder;
+    if (opts.value !== undefined && opts.value !== null) {
+      control.value = String(opts.value);
+    }
+    if (opts.min !== undefined) control.min = String(opts.min);
+    if (opts.max !== undefined) control.max = String(opts.max);
+    if (opts.required) control.required = true;
+    if (opts.autocomplete) control.autocomplete = opts.autocomplete;
+  }
+  control.id = id;
+  group.append(label, control);
+  return { group, control };
+}
+
+function attachClearButton(provider, feedbackEl, reloadFn) {
+  let armed = false;
+  let timer = null;
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
+  clearBtn.textContent = "Clear";
+  clearBtn.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      clearBtn.textContent = "Confirm Clear?";
+      timer = window.setTimeout(() => {
+        armed = false;
+        clearBtn.textContent = "Clear";
+      }, 3500);
+      return;
+    }
+
+    if (timer) window.clearTimeout(timer);
+    clearBtn.disabled = true;
+    clearBtn.textContent = "Clearing...";
+    try {
+      const res = await fetch(`/api/connections/${provider}`, {
+        method: "DELETE",
+        headers: { Accept: "application/json" },
+      });
+      if (res.ok) {
+        await reloadFn();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        feedbackEl.className = "inline-feedback is-error";
+        feedbackEl.textContent = data.error || "Failed to clear settings.";
+      }
+    } catch {
+      feedbackEl.className = "inline-feedback is-error";
+      feedbackEl.textContent = "Network error while clearing.";
+    } finally {
+      clearBtn.disabled = false;
+      clearBtn.textContent = "Clear";
+    }
+  });
+  return clearBtn;
+}
+
+function buildAiVaultCard(conn, reloadFn) {
+  const { card } = createVaultCardShell(
+    "AI Quest Judge",
+    "Evaluates Notion quests, Obsidian notes & Docs",
+    conn,
+  );
+
+  const form = document.createElement("form");
+  const presetOptions = Object.entries(AI_PRESET_DEFAULTS).map(([k, v]) => [
+    k,
+    v.label,
+  ]);
+  const presetField = createField("vault-ai-preset", "Provider Preset", {
+    tag: "select",
+    options: presetOptions,
+    value: conn.config.preset || "google_ai_studio",
+  });
+  const modelField = createField("vault-ai-model", "Model ID", {
+    value: conn.config.model || "gemini-2.5-flash",
+    placeholder: "gemini-2.5-flash",
+    required: true,
+  });
+  const baseUrlField = createField(
+    "vault-ai-baseurl",
+    "Custom Base URL (Optional)",
+    {
+      type: "url",
+      value: conn.config.baseUrl || "",
+      placeholder: "https://openrouter.ai/api/v1",
+    },
+  );
+  const keyField = createField("vault-ai-key", "API Key (Write-Only)", {
+    type: "password",
+    autocomplete: "off",
+    placeholder: conn.hasSecret
+      ? `Saved (${conn.keyHint}) — leave blank to keep`
+      : "Paste Google AI Studio / provider API key",
+  });
+
+  presetField.control.addEventListener("change", () => {
+    const presetInfo = AI_PRESET_DEFAULTS[presetField.control.value];
+    if (presetInfo) {
+      modelField.control.value = presetInfo.model;
+      baseUrlField.control.value = presetInfo.baseUrl;
+    }
+  });
+
+  const feedback = document.createElement("p");
+  feedback.className = "inline-feedback";
+
+  const actions = document.createElement("div");
+  actions.className = "vault-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "submit";
+  saveBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  saveBtn.textContent = "Save AI Key";
+  actions.append(saveBtn);
+  if (conn.configured) {
+    actions.append(attachClearButton("ai_provider", feedback, reloadFn));
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+    feedback.className = "inline-feedback";
+    feedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/connections/ai_provider", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          preset: presetField.control.value,
+          model: modelField.control.value.trim(),
+          baseUrl: baseUrlField.control.value.trim(),
+          apiKey: keyField.control.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent = data.error || "Could not save AI settings.";
+        return;
+      }
+      await reloadFn("AI Quest Judge saved safely.");
+    } catch {
+      feedback.className = "inline-feedback is-error";
+      feedback.textContent = "Network error while saving AI settings.";
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save AI Key";
+    }
+  });
+
+  form.append(
+    presetField.group,
+    modelField.group,
+    baseUrlField.group,
+    keyField.group,
+    actions,
+    feedback,
+  );
+  card.append(form);
+  return card;
+}
+
+function buildNotionVaultCard(conn, reloadFn) {
+  const { card } = createVaultCardShell(
+    "Notion Quest Board",
+    "Actionable quests, dailies & Hardcore HP checks",
+    conn,
+  );
+
+  const form = document.createElement("form");
+  const dbField = createField("vault-notion-db", "Database URL or ID", {
+    value: conn.config.databaseId || "",
+    placeholder: "Paste Notion database URL or 32-char UUID",
+    required: true,
+  });
+  const dsField = createField(
+    "vault-notion-ds",
+    "Data Source ID (Optional · Notion 2025-09-03+)",
+    {
+      value: conn.config.dataSourceId || "",
+      placeholder: "Auto-discovered on sync if blank",
+    },
+  );
+  const keyField = createField(
+    "vault-notion-secret",
+    "Integration Secret (Write-Only)",
+    {
+      type: "password",
+      autocomplete: "off",
+      placeholder: conn.hasSecret
+        ? `Saved (${conn.keyHint}) — leave blank to keep`
+        : "ntn_... or secret_...",
+    },
+  );
+
+  const feedback = document.createElement("p");
+  feedback.className = "inline-feedback";
+
+  const actions = document.createElement("div");
+  actions.className = "vault-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "submit";
+  saveBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  saveBtn.textContent = "Save Notion";
+  actions.append(saveBtn);
+  if (conn.configured) {
+    actions.append(attachClearButton("notion", feedback, reloadFn));
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+    feedback.className = "inline-feedback";
+    feedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/connections/notion", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          databaseId: dbField.control.value.trim(),
+          dataSourceId: dsField.control.value.trim(),
+          apiKey: keyField.control.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent = data.error || "Could not save Notion settings.";
+        return;
+      }
+      await reloadFn("Notion Quest Board saved.");
+    } catch {
+      feedback.className = "inline-feedback is-error";
+      feedback.textContent = "Network error while saving Notion settings.";
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save Notion";
+    }
+  });
+
+  form.append(dbField.group, dsField.group, keyField.group, actions, feedback);
+  card.append(form);
+  return card;
+}
+
+function buildDriveVaultCard(conn, reloadFn) {
+  const { card } = createVaultCardShell(
+    "Obsidian & Google Drive",
+    "Zettelkasten Skill Book & study folders",
+    conn,
+  );
+
+  const oauthNote = document.createElement("p");
+  oauthNote.className = "vault-key-note";
+  oauthNote.textContent = conn.hasSecret
+    ? `Google Drive OAuth token encrypted for ${conn.config.email || "your Google account"}.`
+    : "Sign in (or re-sign in) with Google to authorize read-only Google Drive access.";
+  card.append(oauthNote);
+
+  const form = document.createElement("form");
+  const obsidianField = createField(
+    "vault-drive-obsidian",
+    "Obsidian Vault Folder URL or ID",
+    {
+      value: conn.config.obsidianFolderId || "",
+      placeholder: "https://drive.google.com/drive/folders/...",
+    },
+  );
+  const docsField = createField(
+    "vault-drive-docs",
+    "Google Docs / Sheets Folder URL or ID (Optional)",
+    {
+      value: conn.config.docsFolderId || "",
+      placeholder: "Paste folder URL or ID",
+    },
+  );
+
+  const feedback = document.createElement("p");
+  feedback.className = "inline-feedback";
+
+  const actions = document.createElement("div");
+  actions.className = "vault-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "submit";
+  saveBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  saveBtn.textContent = "Save Folders";
+  actions.append(saveBtn);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+    feedback.className = "inline-feedback";
+    feedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/connections/google_drive", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          obsidianFolderId: obsidianField.control.value.trim(),
+          docsFolderId: docsField.control.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent = data.error || "Could not save Drive folders.";
+        return;
+      }
+      await reloadFn("Google Drive folder IDs saved.");
+    } catch {
+      feedback.className = "inline-feedback is-error";
+      feedback.textContent = "Network error while saving Drive folders.";
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save Folders";
+    }
+  });
+
+  form.append(obsidianField.group, docsField.group, actions, feedback);
+  card.append(form);
+  return card;
+}
+
+function buildHevyVaultCard(conn, reloadFn) {
+  const { card } = createVaultCardShell(
+    "Hevy Weightlifting",
+    "STR & END strength workouts (requires Hevy Pro API key)",
+    conn,
+  );
+
+  const form = document.createElement("form");
+  const unitField = createField("vault-hevy-unit", "Weight Unit", {
+    tag: "select",
+    options: [
+      ["kg", "Kilograms (kg)"],
+      ["lb", "Pounds (lb)"],
+    ],
+    value: conn.config.weightUnit || "kg",
+  });
+  const keyField = createField("vault-hevy-key", "Hevy API Key (Write-Only)", {
+    type: "password",
+    autocomplete: "off",
+    placeholder: conn.hasSecret
+      ? `Saved (${conn.keyHint}) — leave blank to keep`
+      : "Paste Hevy developer API key",
+  });
+
+  const feedback = document.createElement("p");
+  feedback.className = "inline-feedback";
+
+  const actions = document.createElement("div");
+  actions.className = "vault-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "submit";
+  saveBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  saveBtn.textContent = "Save Hevy";
+  actions.append(saveBtn);
+  if (conn.configured) {
+    actions.append(attachClearButton("hevy", feedback, reloadFn));
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+    feedback.className = "inline-feedback";
+    feedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/connections/hevy", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          weightUnit: unitField.control.value,
+          apiKey: keyField.control.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent = data.error || "Could not save Hevy settings.";
+        return;
+      }
+      await reloadFn("Hevy API key saved.");
+    } catch {
+      feedback.className = "inline-feedback is-error";
+      feedback.textContent = "Network error while saving Hevy settings.";
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save Hevy";
+    }
+  });
+
+  form.append(unitField.group, keyField.group, actions, feedback);
+  card.append(form);
+  return card;
+}
+
+function buildHealthWebhookVaultCard(conn, webhookEndpoint, reloadFn) {
+  const { card, badge } = createVaultCardShell(
+    "Mobile Health Webhook",
+    "Apple Health (iOS) / Health Connect (Android) VIT & recovery bridge",
+    conn,
+  );
+
+  const endpointBox = document.createElement("div");
+  endpointBox.className = "vault-endpoint-box";
+  const epLabel = document.createElement("span");
+  epLabel.className = "field-label";
+  epLabel.style.color = "var(--ink-ash)";
+  epLabel.textContent = "Webhook POST Endpoint";
+  const epLine = document.createElement("div");
+  epLine.className = "vault-mono-line";
+  epLine.textContent = webhookEndpoint;
+  const copyEpBtn = document.createElement("button");
+  copyEpBtn.type = "button";
+  copyEpBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
+  copyEpBtn.textContent = "Copy Endpoint";
+  copyEpBtn.addEventListener("click", () =>
+    copyTextWithButtonFeedback(webhookEndpoint, copyEpBtn, "Copy Endpoint"),
+  );
+  endpointBox.append(epLabel, epLine, copyEpBtn);
+  card.append(endpointBox);
+
+  const revealSlot = document.createElement("div");
+  card.append(revealSlot);
+
+  const form = document.createElement("form");
+  const kcalField = createField(
+    "vault-health-kcal",
+    "Daily Calorie Target (Optional)",
+    {
+      type: "number",
+      min: 800,
+      max: 10000,
+      value: conn.config.calorieTarget ?? "",
+      placeholder: "e.g. 2400",
+    },
+  );
+  const proteinField = createField(
+    "vault-health-protein",
+    "Daily Protein Target g (Optional)",
+    {
+      type: "number",
+      min: 20,
+      max: 500,
+      value: conn.config.proteinTargetG ?? "",
+      placeholder: "e.g. 165",
+    },
+  );
+
+  const feedback = document.createElement("p");
+  feedback.className = "inline-feedback";
+
+  const actions = document.createElement("div");
+  actions.className = "vault-actions";
+  const saveTargetsBtn = document.createElement("button");
+  saveTargetsBtn.type = "submit";
+  saveTargetsBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  saveTargetsBtn.textContent = "Save Targets";
+
+  const rotateBtn = document.createElement("button");
+  rotateBtn.type = "button";
+  rotateBtn.className = "pixel-btn pixel-btn-primary pixel-btn-sm";
+  rotateBtn.textContent = conn.hasSecret
+    ? "Rotate Bearer Token"
+    : "Generate Bearer Token";
+
+  actions.append(saveTargetsBtn, rotateBtn);
+  if (conn.configured) {
+    actions.append(attachClearButton("health_webhook", feedback, reloadFn));
+  }
+
+  rotateBtn.addEventListener("click", async () => {
+    rotateBtn.disabled = true;
+    rotateBtn.textContent = "Generating...";
+    feedback.className = "inline-feedback";
+    feedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/connections/health_webhook/rotate", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent =
+          data.error || "Could not generate bearer token.";
+        return;
+      }
+
+      revealSlot.replaceChildren();
+      const box = document.createElement("div");
+      box.className = "vault-secret-reveal";
+      const rLabel = document.createElement("span");
+      rLabel.className = "field-label";
+      rLabel.style.color = "var(--gold-bright)";
+      rLabel.textContent = "New Bearer Token (Shown Once — Copy Now)";
+      const rLine = document.createElement("div");
+      rLine.className = "vault-mono-line";
+      rLine.textContent = data.bearerToken;
+      const rCopy = document.createElement("button");
+      rCopy.type = "button";
+      rCopy.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+      rCopy.textContent = "Copy Token";
+      rCopy.addEventListener("click", () =>
+        copyTextWithButtonFeedback(data.bearerToken, rCopy, "Copy Token"),
+      );
+      box.append(rLabel, rLine, rCopy);
+      revealSlot.append(box);
+
+      badge.className = "vault-status-badge is-active";
+      badge.textContent = data.connection?.keyHint
+        ? `Saved (${data.connection.keyHint})`
+        : "Configured";
+      conn.hasSecret = true;
+      conn.configured = true;
+
+      feedback.className = "inline-feedback is-ok";
+      feedback.textContent = `Token active (${data.connection?.keyHint || ""}). Paste this as Authorization: Bearer <token> in your mobile shortcut.`;
+    } catch {
+      feedback.className = "inline-feedback is-error";
+      feedback.textContent = "Network error while generating token.";
+    } finally {
+      rotateBtn.disabled = false;
+      rotateBtn.textContent = conn.hasSecret
+        ? "Rotate Bearer Token"
+        : "Generate Bearer Token";
+    }
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    saveTargetsBtn.disabled = true;
+    saveTargetsBtn.textContent = "Saving...";
+    feedback.className = "inline-feedback";
+    feedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/connections/health_webhook", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          calorieTarget: kcalField.control.value.trim(),
+          proteinTargetG: proteinField.control.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent = data.error || "Could not save targets.";
+        return;
+      }
+      await reloadFn("Nutrition targets saved.");
+    } catch {
+      feedback.className = "inline-feedback is-error";
+      feedback.textContent = "Network error while saving targets.";
+    } finally {
+      saveTargetsBtn.disabled = false;
+      saveTargetsBtn.textContent = "Save Targets";
+    }
+  });
+
+  form.append(kcalField.group, proteinField.group, actions, feedback);
+  card.append(form);
+  return card;
+}
+
+async function loadVaultState(currentUser, bannerNotice = "") {
+  if (!byokVaultSection || !vaultGrid) return;
+
+  if (!currentUser) {
+    byokVaultSection.hidden = true;
+    if (navVaultLink) navVaultLink.hidden = true;
+    vaultGrid.replaceChildren();
+    return;
+  }
+
+  byokVaultSection.hidden = false;
+  if (navVaultLink) navVaultLink.hidden = false;
+
+  try {
+    const res = await fetch("/api/connections", {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const conns = data.connections || {};
+    const reloadFn = (msg) => loadVaultState(currentUser, msg || "");
+
+    vaultGrid.replaceChildren();
+    if (!data.encryptionConfigured) {
+      const warn = document.createElement("div");
+      warn.className = "party-header-bar";
+      warn.style.gridColumn = "1 / -1";
+      warn.style.marginBottom = "0";
+      warn.textContent =
+        "APP_ENCRYPTION_KEY is missing on Cloudflare Secrets. Add it in Cloudflare Settings before saving API keys.";
+      vaultGrid.append(warn);
+    } else if (bannerNotice) {
+      const okBar = document.createElement("div");
+      okBar.className = "account-banner is-signed-in";
+      okBar.style.gridColumn = "1 / -1";
+      okBar.style.marginBottom = "0";
+      okBar.textContent = bannerNotice;
+      vaultGrid.append(okBar);
+    }
+
+    vaultGrid.append(
+      buildAiVaultCard(conns.ai_provider, reloadFn),
+      buildNotionVaultCard(conns.notion, reloadFn),
+      buildDriveVaultCard(conns.google_drive, reloadFn),
+      buildHevyVaultCard(conns.hevy, reloadFn),
+      buildHealthWebhookVaultCard(
+        conns.health_webhook,
+        data.webhookEndpoint || `${window.location.origin}/api/webhooks/health`,
+        reloadFn,
+      ),
+    );
+  } catch {
+    vaultGrid.replaceChildren();
+    const errCard = document.createElement("div");
+    errCard.className = "party-header-bar";
+    errCard.style.gridColumn = "1 / -1";
+    errCard.style.marginBottom = "0";
+    errCard.textContent = "Failed to load BYOK Key Vault settings.";
+    vaultGrid.append(errCard);
+  }
+}
+
 async function handleSignOut(button) {
   button.disabled = true;
   button.textContent = "Signing out...";
@@ -1001,6 +1724,7 @@ async function loadAuthState() {
       authNavSlot.append(pill, signOutBtn);
       renderSignedInBanner(data.user);
       await loadPartyState(data.user);
+      await loadVaultState(data.user);
       return;
     }
 
@@ -1024,6 +1748,7 @@ async function loadAuthState() {
     }
 
     await loadPartyState(null);
+    await loadVaultState(null);
   } catch {
     authNavSlot.replaceChildren();
     const errTag = document.createElement("span");
@@ -1031,6 +1756,7 @@ async function loadAuthState() {
     errTag.textContent = "Auth Unavailable";
     authNavSlot.append(errTag);
     await loadPartyState(null);
+    await loadVaultState(null);
   }
 }
 
@@ -1054,7 +1780,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.4"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.5"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {

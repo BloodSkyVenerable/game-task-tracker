@@ -236,7 +236,7 @@ export async function getAuthenticatedUser(
       u.created_at, s.expires_at AS session_expires_at,
       EXISTS(
         SELECT 1 FROM user_connections uc
-        WHERE uc.user_id = u.id AND uc.provider = 'google_drive' AND uc.status = 'active'
+        WHERE uc.user_id = u.id AND uc.provider = 'google_drive' AND uc.status = 'active' AND uc.encrypted_secrets != ''
       ) AS drive_connected
     FROM sessions s
     JOIN users u ON u.id = s.user_id
@@ -462,10 +462,22 @@ export async function handleGoogleAuthCallback(
     let previousRefreshToken: string | null = null;
 
     const existingConnection = await env.DB.prepare(
-      "SELECT encrypted_secrets FROM user_connections WHERE user_id = ? AND provider = 'google_drive'",
+      "SELECT encrypted_secrets, config_json FROM user_connections WHERE user_id = ? AND provider = 'google_drive'",
     )
       .bind(userId)
-      .first<{ encrypted_secrets: string }>();
+      .first<{ encrypted_secrets: string; config_json: string }>();
+
+    let existingConfig: Record<string, unknown> = {};
+    if (existingConnection?.config_json) {
+      try {
+        const parsedCfg = JSON.parse(existingConnection.config_json);
+        if (parsedCfg && typeof parsedCfg === "object" && !Array.isArray(parsedCfg)) {
+          existingConfig = parsedCfg as Record<string, unknown>;
+        }
+      } catch {
+        existingConfig = {};
+      }
+    }
 
     if (existingConnection?.encrypted_secrets) {
       try {
@@ -492,6 +504,7 @@ export async function handleGoogleAuthCallback(
 
     const encryptedSecrets = await encryptJson(tokenPayload, encryptionKey);
     const configJson = JSON.stringify({
+      ...existingConfig,
       email: profile.email,
       scope: tokenData.scope ?? GOOGLE_SCOPES,
       hasRefreshToken: Boolean(finalRefreshToken),
