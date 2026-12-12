@@ -120,8 +120,9 @@ body::before {
 
 .masthead-links {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 12px 16px;
 }
 
 .nav-link {
@@ -718,6 +719,119 @@ h2 {
 .footer-tip {
   font-family: var(--font-mono);
   font-size: 0.76rem;
+}
+
+/* Auth Nav & Account Banner */
+.pixel-btn-sm {
+  padding: 7px 12px;
+  font-size: 0.7rem;
+  text-decoration: none;
+  box-shadow: 0 3px 0 #110e0d;
+}
+
+.pixel-btn-sm:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #110e0d;
+}
+
+.pixel-btn-ghost {
+  background-color: var(--bg-timber-deep);
+  color: var(--ink-cream);
+  border-color: var(--border-timber);
+}
+
+.pixel-btn-ghost:hover {
+  background-color: #312a25;
+}
+
+.auth-nav-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.auth-user-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.auth-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--border-timber);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.auth-user-name {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ink-cream);
+}
+
+.auth-pending-tag {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ink-ash);
+  padding: 4px 8px;
+  background-color: var(--bg-timber-deep);
+  border: 1px solid var(--border-timber);
+  border-radius: var(--radius-sm);
+}
+
+.account-banner {
+  background-color: var(--bg-timber);
+  border: 2px solid var(--border-timber);
+  border-radius: var(--radius-md);
+  padding: 14px 18px;
+  box-shadow: var(--shadow-bevel);
+  margin-bottom: 20px;
+}
+
+.account-banner[hidden] {
+  display: none;
+}
+
+.account-banner.is-signed-in {
+  border-left: 5px solid var(--emerald-bright);
+}
+
+.account-banner.is-warning {
+  border-left: 5px solid var(--crimson);
+}
+
+.account-banner-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
+
+.account-meta {
+  margin: 4px 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink-ash);
+}
+
+.account-stats-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.account-stat-chip {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--gold-bright);
+  background-color: var(--bg-timber-deep);
+  border: 1px solid var(--border-timber);
+  border-radius: var(--radius-sm);
+  padding: 4px 9px;
 }
 
 /* Responsive Breakpoints */

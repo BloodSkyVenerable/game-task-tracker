@@ -36,7 +36,7 @@
           />
           <div>
             <div class="brand-title">Game Task Tracker</div>
-            <div class="brand-meta">v0.1.2 &middot; Cloudflare Workers Edge &middot; BYOK Open Source</div>
+            <div class="brand-meta">v0.1.3 &middot; Cloudflare Workers Edge &middot; BYOK Open Source</div>
           </div>
         </div>
         <nav class="masthead-links" aria-label="Primary links">
@@ -50,10 +50,13 @@
           >
             GitHub Repo
           </a>
+          <div id="auth-nav-slot" class="auth-nav-slot"></div>
         </nav>
       </header>
 
       <main>
+        <section id="account-banner" class="account-banner" aria-live="polite" hidden></section>
+
         <section class="hero-panel" aria-labelledby="hero-heading">
           <figure class="hero-art-frame">
             <img
@@ -112,6 +115,10 @@
                 <div class="telemetry-item">
                   <dt>Cloudflare D1</dt>
                   <dd id="telemetry-db">--</dd>
+                </div>
+                <div class="telemetry-item">
+                  <dt>Google OAuth</dt>
+                  <dd id="telemetry-auth">--</dd>
                 </div>
               </dl>
             </div>

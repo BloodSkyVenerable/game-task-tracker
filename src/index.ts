@@ -1,8 +1,18 @@
+import {
+  getAuthStatusSummary,
+  handleAuthLogout,
+  handleAuthMe,
+  handleGoogleAuthCallback,
+  handleGoogleAuthStart,
+} from "./auth";
 import { checkDatabaseStatus } from "./db";
 
 export interface Env {
   ASSETS: Fetcher;
   DB?: D1Database;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  APP_ENCRYPTION_KEY?: string;
 }
 
 interface RequestWithCf extends Request {
@@ -43,13 +53,30 @@ export default {
       });
     }
 
+    if (url.pathname === "/api/auth/google" && request.method === "GET") {
+      return handleGoogleAuthStart(request, env);
+    }
+
+    if (url.pathname === "/api/auth/google/callback" && request.method === "GET") {
+      return handleGoogleAuthCallback(request, env);
+    }
+
+    if (url.pathname === "/api/auth/me" && request.method === "GET") {
+      return handleAuthMe(request, env);
+    }
+
+    if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+      return handleAuthLogout(request, env);
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
       const database = await checkDatabaseStatus(env.DB);
+      const auth = getAuthStatusSummary(env, url.origin);
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.1.2",
+        version: "0.1.3",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {
@@ -58,6 +85,7 @@ export default {
           city: cf?.city ?? null,
         },
         database,
+        auth,
         dailySync: {
           cron: "0 6 * * *",
           timezone: "UTC",
