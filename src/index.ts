@@ -6,6 +6,13 @@ import {
   handleGoogleAuthStart,
 } from "./auth";
 import { checkDatabaseStatus } from "./db";
+import {
+  handleCreateParty,
+  handleGetParty,
+  handleJoinParty,
+  handleLeaveParty,
+  handleUpdateProfile,
+} from "./party";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -69,6 +76,26 @@ export default {
       return handleAuthLogout(request, env);
     }
 
+    if (url.pathname === "/api/party" && request.method === "GET") {
+      return handleGetParty(request, env);
+    }
+
+    if (url.pathname === "/api/party/create" && request.method === "POST") {
+      return handleCreateParty(request, env);
+    }
+
+    if (url.pathname === "/api/party/join" && request.method === "POST") {
+      return handleJoinParty(request, env);
+    }
+
+    if (url.pathname === "/api/party/leave" && request.method === "POST") {
+      return handleLeaveParty(request, env);
+    }
+
+    if (url.pathname === "/api/profile" && request.method === "PATCH") {
+      return handleUpdateProfile(request, env);
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
       const database = await checkDatabaseStatus(env.DB);
@@ -76,7 +103,7 @@ export default {
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.1.3",
+        version: "0.1.4",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {

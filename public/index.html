@@ -36,7 +36,7 @@
           />
           <div>
             <div class="brand-title">Game Task Tracker</div>
-            <div class="brand-meta">v0.1.3 &middot; Cloudflare Workers Edge &middot; BYOK Open Source</div>
+            <div class="brand-meta">v0.1.4 &middot; Cloudflare Workers Edge &middot; BYOK Open Source</div>
           </div>
         </div>
         <nav class="masthead-links" aria-label="Primary links">
@@ -128,9 +128,12 @@
         <section id="party-preview" class="section-block" aria-labelledby="party-heading">
           <div class="section-head">
             <h2 id="party-heading">Two-Player Party Preview</h2>
-            <span class="section-note">Interactive UI preview (D1 &amp; live connectors ship in v0.1–v0.3)</span>
+            <span id="party-section-note" class="section-note">Interactive UI preview (sign in with Google to open your live D1 party)</span>
           </div>
 
+          <div id="party-live-root" hidden></div>
+
+          <div id="party-demo-root">
           <div class="boss-panel" aria-live="polite">
             <div class="boss-top">
               <span class="boss-name">Weekly Raid Boss: Ironclad Procrastination Golem</span>
@@ -295,6 +298,7 @@
                 <span>Yesterday</span>
               </li>
             </ul>
+          </div>
           </div>
         </section>
 

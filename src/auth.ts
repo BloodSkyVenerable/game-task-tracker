@@ -30,6 +30,7 @@ export interface AuthenticatedUser {
   displayName: string;
   avatarUrl: string | null;
   partyId: string | null;
+  partyName: string | null;
   timezone: string;
   classTitle: string;
   level: number;
@@ -57,6 +58,7 @@ interface SessionUserRow {
   display_name: string;
   avatar_url: string | null;
   party_id: string | null;
+  party_name: string | null;
   timezone: string;
   class_title: string;
   level: number;
@@ -228,8 +230,8 @@ export async function getAuthenticatedUser(
 
   const row = await env.DB.prepare(
     `SELECT
-      u.id, u.email, u.display_name, u.avatar_url, u.party_id, u.timezone,
-      u.class_title, u.level, u.xp, u.gold, u.hp, u.max_hp, u.streak_days,
+      u.id, u.email, u.display_name, u.avatar_url, u.party_id, p.name AS party_name,
+      u.timezone, u.class_title, u.level, u.xp, u.gold, u.hp, u.max_hp, u.streak_days,
       u.stat_str, u.stat_end, u.stat_vit, u.stat_int, u.stat_wis, u.stat_dis,
       u.created_at, s.expires_at AS session_expires_at,
       EXISTS(
@@ -238,6 +240,7 @@ export async function getAuthenticatedUser(
       ) AS drive_connected
     FROM sessions s
     JOIN users u ON u.id = s.user_id
+    LEFT JOIN parties p ON p.id = u.party_id
     WHERE s.id = ? AND s.expires_at > ?
     LIMIT 1`,
   )
@@ -254,6 +257,7 @@ export async function getAuthenticatedUser(
     displayName: row.display_name,
     avatarUrl: row.avatar_url,
     partyId: row.party_id,
+    partyName: row.party_name ?? null,
     timezone: row.timezone,
     classTitle: row.class_title,
     level: row.level,

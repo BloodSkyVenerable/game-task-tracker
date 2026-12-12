@@ -10,10 +10,17 @@ const authEl = document.getElementById("telemetry-auth");
 const authNavSlot = document.getElementById("auth-nav-slot");
 const accountBanner = document.getElementById("account-banner");
 
+const partyHeadingEl = document.getElementById("party-heading");
+const partySectionNoteEl = document.getElementById("party-section-note");
+const partyLiveRoot = document.getElementById("party-live-root");
+const partyDemoRoot = document.getElementById("party-demo-root");
+
 const bossHpLabel = document.getElementById("boss-hp-label");
 const bossHpFill = document.getElementById("boss-hp-fill");
 const bossHpBarWrap = document.getElementById("boss-hp-bar-wrap");
 const syncFeedList = document.getElementById("sync-feed-list");
+
+const PENDING_INVITE_KEY = "gtt_pending_invite";
 
 const playerState = {
   a: {
@@ -89,6 +96,7 @@ const AUTH_ERROR_MESSAGES = {
 
 let sampleCursor = 0;
 let activeAuthError = null;
+let profileEditorOpen = false;
 
 function formatUtcClock(isoString) {
   const date = new Date(isoString);
@@ -96,6 +104,55 @@ function formatUtcClock(isoString) {
     return isoString;
   }
   return date.toISOString().replace("T", " ").slice(0, 19) + "Z";
+}
+
+function captureInviteAndErrorsFromUrl() {
+  const url = new URL(window.location.href);
+  let urlMutated = false;
+
+  const invite = url.searchParams.get("invite");
+  if (invite && invite.trim()) {
+    try {
+      window.sessionStorage.setItem(
+        PENDING_INVITE_KEY,
+        invite.trim().toUpperCase(),
+      );
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
+    url.searchParams.delete("invite");
+    urlMutated = true;
+  }
+
+  const errorCode = url.searchParams.get("auth_error");
+  if (errorCode) {
+    activeAuthError = errorCode;
+    url.searchParams.delete("auth_error");
+    urlMutated = true;
+    showAuthErrorBanner(errorCode);
+  }
+
+  if (urlMutated) {
+    const cleanSearch = url.searchParams.toString();
+    const cleanUrl = `${url.pathname}${cleanSearch ? `?${cleanSearch}` : ""}${url.hash}`;
+    window.history.replaceState({}, "", cleanUrl);
+  }
+}
+
+function getPendingInvite() {
+  try {
+    return window.sessionStorage.getItem(PENDING_INVITE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function clearPendingInvite() {
+  try {
+    window.sessionStorage.removeItem(PENDING_INVITE_KEY);
+  } catch {
+    // Ignore
+  }
 }
 
 function showAuthErrorBanner(errorCode) {
@@ -135,22 +192,6 @@ function showAuthErrorBanner(errorCode) {
   accountBanner.hidden = false;
 }
 
-function checkAuthErrorFromUrl() {
-  const url = new URL(window.location.href);
-  const errorCode = url.searchParams.get("auth_error");
-  if (!errorCode) {
-    return;
-  }
-
-  activeAuthError = errorCode;
-  url.searchParams.delete("auth_error");
-  const cleanSearch = url.searchParams.toString();
-  const cleanUrl = `${url.pathname}${cleanSearch ? `?${cleanSearch}` : ""}${url.hash}`;
-  window.history.replaceState({}, "", cleanUrl);
-
-  showAuthErrorBanner(errorCode);
-}
-
 function renderSignedInBanner(user) {
   if (!accountBanner) return;
   accountBanner.classList.remove("is-warning");
@@ -181,9 +222,11 @@ function renderSignedInBanner(user) {
   const driveStatus = user.driveConnected
     ? "Google Drive OAuth: Connected"
     : "Google Drive OAuth: Encryption key pending";
-  const partyStatus = user.partyId
-    ? `Party: ${user.partyId}`
-    : "Party creation & invite codes ship next in Step 4 (v0.1.4)";
+  const partyStatus = user.partyName
+    ? `Party: ${user.partyName}`
+    : user.partyId
+      ? `Party: ${user.partyId}`
+      : "No party yet — create or join below";
   metaEl.textContent = `${user.email} · ${driveStatus} · ${partyStatus}`;
 
   textWrap.append(titleEl, metaEl);
@@ -210,6 +253,693 @@ function renderSignedInBanner(user) {
   accountBanner.hidden = false;
 }
 
+async function copyTextWithButtonFeedback(text, button, defaultLabel) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = "Copied!";
+    window.setTimeout(() => {
+      button.textContent = defaultLabel;
+    }, 1500);
+  } catch {
+    window.prompt("Copy this value:", text);
+  }
+}
+
+function buildProfileEditorPanel(currentUser) {
+  const panel = document.createElement("section");
+  panel.className = "profile-editor-panel";
+
+  const heading = document.createElement("h3");
+  heading.textContent = "Character Profile & Timezone";
+
+  const form = document.createElement("form");
+  const grid = document.createElement("div");
+  grid.className = "profile-editor-grid";
+
+  const nameGroup = document.createElement("div");
+  nameGroup.className = "field-group";
+  const nameLabel = document.createElement("label");
+  nameLabel.className = "field-label";
+  nameLabel.htmlFor = "profile-display-name";
+  nameLabel.textContent = "Display Name";
+  const nameInput = document.createElement("input");
+  nameInput.id = "profile-display-name";
+  nameInput.type = "text";
+  nameInput.className = "pixel-input";
+  nameInput.required = true;
+  nameInput.maxLength = 40;
+  nameInput.value = currentUser.displayName;
+  nameGroup.append(nameLabel, nameInput);
+
+  const classGroup = document.createElement("div");
+  classGroup.className = "field-group";
+  const classLabel = document.createElement("label");
+  classLabel.className = "field-label";
+  classLabel.htmlFor = "profile-class-title";
+  classLabel.textContent = "Class Title";
+  const classInput = document.createElement("input");
+  classInput.id = "profile-class-title";
+  classInput.type = "text";
+  classInput.className = "pixel-input";
+  classInput.required = true;
+  classInput.maxLength = 32;
+  classInput.placeholder = "Iron Vanguard / Rune Archivist";
+  classInput.value = currentUser.classTitle;
+  classGroup.append(classLabel, classInput);
+
+  const tzGroup = document.createElement("div");
+  tzGroup.className = "field-group";
+  const tzLabel = document.createElement("label");
+  tzLabel.className = "field-label";
+  tzLabel.htmlFor = "profile-timezone";
+  tzLabel.textContent = "Timezone (IANA)";
+  const tzRow = document.createElement("div");
+  tzRow.className = "field-row-inline";
+  const tzInput = document.createElement("input");
+  tzInput.id = "profile-timezone";
+  tzInput.type = "text";
+  tzInput.className = "pixel-input";
+  tzInput.required = true;
+  tzInput.maxLength = 64;
+  tzInput.value = currentUser.timezone;
+  const autoTzBtn = document.createElement("button");
+  autoTzBtn.type = "button";
+  autoTzBtn.className = "pixel-btn pixel-btn-sm pixel-btn-ghost";
+  autoTzBtn.textContent = "Use Browser Timezone";
+  autoTzBtn.addEventListener("click", () => {
+    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (detected) {
+      tzInput.value = detected;
+    }
+  });
+  tzRow.append(tzInput, autoTzBtn);
+  tzGroup.append(tzLabel, tzRow);
+
+  grid.append(nameGroup, classGroup, tzGroup);
+
+  const actions = document.createElement("div");
+  actions.className = "field-row-inline";
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "submit";
+  saveBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  saveBtn.textContent = "Save Profile";
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
+  closeBtn.textContent = "Close";
+  closeBtn.addEventListener("click", () => {
+    profileEditorOpen = false;
+    loadAuthState();
+  });
+
+  const feedback = document.createElement("p");
+  feedback.className = "inline-feedback";
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+    feedback.className = "inline-feedback";
+    feedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          displayName: nameInput.value.trim(),
+          classTitle: classInput.value.trim(),
+          timezone: tzInput.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        feedback.classList.add("is-error");
+        feedback.textContent = data.error || "Failed to update profile.";
+        return;
+      }
+
+      profileEditorOpen = false;
+      await loadAuthState();
+    } catch {
+      feedback.classList.add("is-error");
+      feedback.textContent = "Network error while saving profile.";
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save Profile";
+    }
+  });
+
+  actions.append(saveBtn, closeBtn);
+  form.append(grid, actions, feedback);
+  panel.append(heading, form);
+  return panel;
+}
+
+function buildPartySetupView(currentUser) {
+  const fragment = document.createDocumentFragment();
+
+  const toggleRow = document.createElement("div");
+  toggleRow.className = "party-header-bar";
+
+  const introWrap = document.createElement("div");
+  const introTitle = document.createElement("h3");
+  introTitle.className = "party-header-title";
+  introTitle.textContent = "Start Your Two-Player Adventure";
+  const introMeta = document.createElement("div");
+  introMeta.className = "party-header-meta";
+  introMeta.textContent = `Signed in as ${currentUser.displayName} · ${currentUser.classTitle} · ${currentUser.timezone}`;
+  introWrap.append(introTitle, introMeta);
+
+  const editProfileBtn = document.createElement("button");
+  editProfileBtn.type = "button";
+  editProfileBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
+  editProfileBtn.textContent = profileEditorOpen
+    ? "Hide Character Settings"
+    : "Edit Character";
+  editProfileBtn.addEventListener("click", () => {
+    profileEditorOpen = !profileEditorOpen;
+    loadPartyState(currentUser);
+  });
+
+  toggleRow.append(introWrap, editProfileBtn);
+  fragment.append(toggleRow);
+
+  if (profileEditorOpen) {
+    fragment.append(buildProfileEditorPanel(currentUser));
+  }
+
+  const setupGrid = document.createElement("div");
+  setupGrid.className = "party-setup-grid";
+
+  // Create Party Card
+  const createCard = document.createElement("article");
+  createCard.className = "party-form-card";
+  const createHeading = document.createElement("h3");
+  createHeading.textContent = "Create a New Party";
+  const createHint = document.createElement("p");
+  createHint.className = "party-form-hint";
+  createHint.textContent =
+    "Create your campfire ledger and get a short invite code to share with your friend.";
+
+  const createForm = document.createElement("form");
+  const createGroup = document.createElement("div");
+  createGroup.className = "field-group";
+  const createLabel = document.createElement("label");
+  createLabel.className = "field-label";
+  createLabel.htmlFor = "create-party-name";
+  createLabel.textContent = "Party Name";
+  const createInput = document.createElement("input");
+  createInput.id = "create-party-name";
+  createInput.type = "text";
+  createInput.className = "pixel-input";
+  createInput.required = true;
+  createInput.minLength = 2;
+  createInput.maxLength = 40;
+  createInput.placeholder = "e.g. Campfire Vanguard";
+  createGroup.append(createLabel, createInput);
+
+  const createBtn = document.createElement("button");
+  createBtn.type = "submit";
+  createBtn.className = "pixel-btn pixel-btn-primary pixel-btn-sm";
+  createBtn.textContent = "Create Party";
+
+  const createFeedback = document.createElement("p");
+  createFeedback.className = "inline-feedback";
+
+  createForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    createBtn.disabled = true;
+    createBtn.textContent = "Creating...";
+    createFeedback.className = "inline-feedback";
+    createFeedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/party/create", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ name: createInput.value.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        createFeedback.classList.add("is-error");
+        createFeedback.textContent = data.error || "Could not create party.";
+        return;
+      }
+
+      clearPendingInvite();
+      await loadAuthState();
+    } catch {
+      createFeedback.classList.add("is-error");
+      createFeedback.textContent = "Network error while creating party.";
+    } finally {
+      createBtn.disabled = false;
+      createBtn.textContent = "Create Party";
+    }
+  });
+
+  createForm.append(createGroup, createBtn, createFeedback);
+  createCard.append(createHeading, createHint, createForm);
+
+  // Join Party Card
+  const joinCard = document.createElement("article");
+  joinCard.className = "party-form-card";
+  const joinHeading = document.createElement("h3");
+  joinHeading.textContent = "Join Friend's Party";
+  const joinHint = document.createElement("p");
+  joinHint.className = "party-form-hint";
+  joinHint.textContent =
+    "Already have an invite code from your friend? Paste it below to link your character sheets.";
+
+  const joinForm = document.createElement("form");
+  const joinGroup = document.createElement("div");
+  joinGroup.className = "field-group";
+  const joinLabel = document.createElement("label");
+  joinLabel.className = "field-label";
+  joinLabel.htmlFor = "join-invite-code";
+  joinLabel.textContent = "Invite Code";
+  const joinInput = document.createElement("input");
+  joinInput.id = "join-invite-code";
+  joinInput.type = "text";
+  joinInput.className = "pixel-input";
+  joinInput.required = true;
+  joinInput.maxLength = 24;
+  joinInput.placeholder = "e.g. IRON-7K4M";
+  const pendingInvite = getPendingInvite();
+  if (pendingInvite) {
+    joinInput.value = pendingInvite;
+  }
+  joinGroup.append(joinLabel, joinInput);
+
+  const joinBtn = document.createElement("button");
+  joinBtn.type = "submit";
+  joinBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  joinBtn.textContent = "Join Party";
+
+  const joinFeedback = document.createElement("p");
+  joinFeedback.className = "inline-feedback";
+
+  joinForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    joinBtn.disabled = true;
+    joinBtn.textContent = "Joining...";
+    joinFeedback.className = "inline-feedback";
+    joinFeedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/party/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ inviteCode: joinInput.value.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        joinFeedback.classList.add("is-error");
+        joinFeedback.textContent = data.error || "Could not join party.";
+        return;
+      }
+
+      clearPendingInvite();
+      await loadAuthState();
+    } catch {
+      joinFeedback.classList.add("is-error");
+      joinFeedback.textContent = "Network error while joining party.";
+    } finally {
+      joinBtn.disabled = false;
+      joinBtn.textContent = "Join Party";
+    }
+  });
+
+  joinForm.append(joinGroup, joinBtn, joinFeedback);
+  joinCard.append(joinHeading, joinHint, joinForm);
+
+  setupGrid.append(createCard, joinCard);
+  fragment.append(setupGrid);
+  return fragment;
+}
+
+function buildMemberCard(member, slotIndex) {
+  const card = document.createElement("article");
+  card.className = "adventurer-ledger";
+
+  const header = document.createElement("div");
+  header.className = "adventurer-header";
+
+  const identity = document.createElement("div");
+  identity.className = "adventurer-identity";
+
+  if (
+    typeof member.avatarUrl === "string" &&
+    member.avatarUrl.startsWith("https://")
+  ) {
+    const img = document.createElement("img");
+    img.src = member.avatarUrl;
+    img.alt = "";
+    img.className = "adventurer-avatar-img";
+    img.referrerPolicy = "no-referrer";
+    identity.append(img);
+  } else {
+    const badge = document.createElement("div");
+    badge.className = `avatar-badge ${
+      slotIndex % 2 === 0 ? "avatar-vanguard" : "avatar-archivist"
+    }`;
+    badge.setAttribute("aria-hidden", "true");
+    badge.textContent = `P${slotIndex + 1}`;
+    identity.append(badge);
+  }
+
+  const nameBlock = document.createElement("div");
+  const nameEl = document.createElement("h3");
+  nameEl.className = "adventurer-name";
+  const tags = [];
+  if (member.isCurrentUser) tags.push("You");
+  if (member.isLeader) tags.push("Leader");
+  nameEl.textContent =
+    tags.length > 0
+      ? `${member.displayName} (${tags.join(" · ")})`
+      : member.displayName;
+
+  const classEl = document.createElement("div");
+  classEl.className = "adventurer-class";
+  classEl.textContent = `${member.classTitle} · ${member.timezone}`;
+
+  nameBlock.append(nameEl, classEl);
+  identity.append(nameBlock);
+
+  const levelTag = document.createElement("span");
+  levelTag.className = "level-tag";
+  levelTag.textContent = `LVL ${member.level}`;
+
+  header.append(identity, levelTag);
+
+  // Vital Bars (Hardcore HP + XP)
+  const vitalBars = document.createElement("div");
+  vitalBars.className = "vital-bars";
+
+  const hpPct =
+    member.maxHp > 0
+      ? Math.max(0, Math.min(100, Math.round((member.hp / member.maxHp) * 100)))
+      : 0;
+  const hpBlock = document.createElement("div");
+  hpBlock.className = "xp-block";
+  const hpLabels = document.createElement("div");
+  hpLabels.className = "xp-labels";
+  const hpTitle = document.createElement("span");
+  hpTitle.textContent = "Hardcore HP";
+  const hpText = document.createElement("span");
+  hpText.textContent = `${member.hp} / ${member.maxHp} HP`;
+  hpLabels.append(hpTitle, hpText);
+  const hpTrack = document.createElement("div");
+  hpTrack.className = "bar-track";
+  const hpFill = document.createElement("div");
+  hpFill.className = "bar-fill bar-fill-hp";
+  hpFill.style.width = `${hpPct}%`;
+  hpTrack.append(hpFill);
+  hpBlock.append(hpLabels, hpTrack);
+
+  const xpPct =
+    member.xpForNextLevel > 0
+      ? Math.max(
+          0,
+          Math.min(100, Math.round((member.xp / member.xpForNextLevel) * 100)),
+        )
+      : 0;
+  const xpBlock = document.createElement("div");
+  xpBlock.className = "xp-block";
+  const xpLabels = document.createElement("div");
+  xpLabels.className = "xp-labels";
+  const xpTitle = document.createElement("span");
+  xpTitle.textContent = "Experience";
+  const xpText = document.createElement("span");
+  xpText.textContent = `${member.xp} / ${member.xpForNextLevel} XP`;
+  xpLabels.append(xpTitle, xpText);
+  const xpTrack = document.createElement("div");
+  xpTrack.className = "bar-track";
+  const xpFill = document.createElement("div");
+  xpFill.className = "bar-fill bar-fill-xp";
+  xpFill.style.width = `${xpPct}%`;
+  xpTrack.append(xpFill);
+  xpBlock.append(xpLabels, xpTrack);
+
+  vitalBars.append(hpBlock, xpBlock);
+
+  // 6 Core Stats
+  const statLine = document.createElement("div");
+  statLine.className = "stat-line";
+  const statPairs = [
+    ["STR", member.stats.str],
+    ["END", member.stats.end],
+    ["VIT", member.stats.vit],
+    ["INT", member.stats.int],
+    ["WIS", member.stats.wis],
+    ["DIS", member.stats.dis],
+  ];
+  for (const [label, val] of statPairs) {
+    const cell = document.createElement("div");
+    const cellLabel = document.createElement("span");
+    cellLabel.className = "stat-cell-label";
+    cellLabel.textContent = String(label);
+    const cellVal = document.createElement("span");
+    cellVal.className = "stat-cell-val";
+    cellVal.textContent = String(val);
+    cell.append(cellLabel, cellVal);
+    statLine.append(cell);
+  }
+
+  // Economy & Streak Chips
+  const pillsRow = document.createElement("div");
+  pillsRow.className = "meta-pills-row";
+  const goldPill = document.createElement("span");
+  goldPill.className = "meta-pill";
+  goldPill.textContent = `${member.gold} Gold`;
+  const streakPill = document.createElement("span");
+  streakPill.className = "meta-pill";
+  streakPill.textContent = `${member.streakDays}-day streak`;
+  pillsRow.append(goldPill, streakPill);
+
+  card.append(header, vitalBars, statLine, pillsRow);
+  return card;
+}
+
+function buildWaitingSlotCard(party) {
+  const card = document.createElement("article");
+  card.className = "waiting-slot-card";
+
+  const title = document.createElement("h3");
+  title.textContent = "Waiting for Player 2";
+
+  const lead = document.createElement("p");
+  lead.className = "party-form-hint";
+  lead.textContent =
+    "Your friend has not joined this party yet. Send them your invite code or invite link:";
+
+  const codeBox = document.createElement("div");
+  codeBox.className = "waiting-code-box";
+  const codeText = document.createElement("span");
+  codeText.className = "waiting-code-text";
+  codeText.textContent = party.inviteCode;
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  copyBtn.textContent = "Copy Code";
+  copyBtn.addEventListener("click", () =>
+    copyTextWithButtonFeedback(party.inviteCode, copyBtn, "Copy Code"),
+  );
+  codeBox.append(codeText, copyBtn);
+
+  const steps = document.createElement("ol");
+  steps.className = "waiting-steps";
+  const stepTexts = [
+    "Send your friend the invite link (or invite code above).",
+    "Have them click Sign in with Google on this site.",
+    "They paste the invite code once—and both sheets sync side-by-side.",
+  ];
+  for (const text of stepTexts) {
+    const li = document.createElement("li");
+    li.textContent = text;
+    steps.append(li);
+  }
+
+  card.append(title, lead, codeBox, steps);
+  return card;
+}
+
+function buildActivePartyView(data, currentUser) {
+  const fragment = document.createDocumentFragment();
+  const { party, members } = data;
+
+  const headerBar = document.createElement("div");
+  headerBar.className = "party-header-bar";
+
+  const leftCol = document.createElement("div");
+  const title = document.createElement("h3");
+  title.className = "party-header-title";
+  title.textContent = party.name;
+
+  const meta = document.createElement("div");
+  meta.className = "party-header-meta";
+  const codeLabel = document.createElement("span");
+  codeLabel.textContent = "Invite Code:";
+  const codeChip = document.createElement("span");
+  codeChip.className = "invite-code-chip";
+  codeChip.textContent = party.inviteCode;
+  const countSpan = document.createElement("span");
+  countSpan.textContent = `${members.length} / ${party.maxMembers} Adventurers`;
+  meta.append(codeLabel, codeChip, countSpan);
+  leftCol.append(title, meta);
+
+  const actions = document.createElement("div");
+  actions.className = "party-header-actions";
+
+  const copyCodeBtn = document.createElement("button");
+  copyCodeBtn.type = "button";
+  copyCodeBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  copyCodeBtn.textContent = "Copy Code";
+  copyCodeBtn.addEventListener("click", () =>
+    copyTextWithButtonFeedback(party.inviteCode, copyCodeBtn, "Copy Code"),
+  );
+
+  const inviteUrl = `${window.location.origin}/?invite=${encodeURIComponent(party.inviteCode)}`;
+  const copyLinkBtn = document.createElement("button");
+  copyLinkBtn.type = "button";
+  copyLinkBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
+  copyLinkBtn.textContent = "Copy Invite Link";
+  copyLinkBtn.addEventListener("click", () =>
+    copyTextWithButtonFeedback(inviteUrl, copyLinkBtn, "Copy Invite Link"),
+  );
+
+  const editCharBtn = document.createElement("button");
+  editCharBtn.type = "button";
+  editCharBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
+  editCharBtn.textContent = profileEditorOpen
+    ? "Hide Character Settings"
+    : "Edit Character";
+  editCharBtn.addEventListener("click", () => {
+    profileEditorOpen = !profileEditorOpen;
+    loadPartyState(currentUser);
+  });
+
+  let confirmLeave = false;
+  let leaveResetTimer = null;
+  const leaveBtn = document.createElement("button");
+  leaveBtn.type = "button";
+  leaveBtn.className = "pixel-btn pixel-btn-primary pixel-btn-sm";
+  leaveBtn.textContent = "Leave Party";
+  leaveBtn.addEventListener("click", async () => {
+    if (!confirmLeave) {
+      confirmLeave = true;
+      leaveBtn.textContent = "Confirm Leave?";
+      leaveResetTimer = window.setTimeout(() => {
+        confirmLeave = false;
+        leaveBtn.textContent = "Leave Party";
+      }, 3500);
+      return;
+    }
+
+    if (leaveResetTimer) window.clearTimeout(leaveResetTimer);
+    leaveBtn.disabled = true;
+    leaveBtn.textContent = "Leaving...";
+    try {
+      const res = await fetch("/api/party/leave", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      if (res.ok) {
+        profileEditorOpen = false;
+        await loadAuthState();
+      }
+    } finally {
+      leaveBtn.disabled = false;
+      leaveBtn.textContent = "Leave Party";
+    }
+  });
+
+  actions.append(copyCodeBtn, copyLinkBtn, editCharBtn, leaveBtn);
+  headerBar.append(leftCol, actions);
+  fragment.append(headerBar);
+
+  if (profileEditorOpen) {
+    fragment.append(buildProfileEditorPanel(currentUser));
+  }
+
+  const partyGrid = document.createElement("div");
+  partyGrid.className = "party-grid";
+  members.forEach((member, idx) => {
+    partyGrid.append(buildMemberCard(member, idx));
+  });
+  if (members.length === 1) {
+    partyGrid.append(buildWaitingSlotCard(party));
+  }
+  fragment.append(partyGrid);
+
+  return fragment;
+}
+
+async function loadPartyState(currentUser) {
+  if (!partyLiveRoot || !partyDemoRoot) return;
+
+  if (!currentUser) {
+    partyLiveRoot.hidden = true;
+    partyLiveRoot.replaceChildren();
+    partyDemoRoot.hidden = false;
+    if (partyHeadingEl) {
+      partyHeadingEl.textContent = "Two-Player Party Preview";
+    }
+    if (partySectionNoteEl) {
+      partySectionNoteEl.textContent =
+        "Interactive UI preview (sign in with Google to open your live D1 party)";
+    }
+    return;
+  }
+
+  partyDemoRoot.hidden = true;
+  partyLiveRoot.hidden = false;
+  if (partyHeadingEl) {
+    partyHeadingEl.textContent = "Your Party Ledger";
+  }
+  if (partySectionNoteEl) {
+    partySectionNoteEl.textContent =
+      "Live Cloudflare D1 character sheets · Quests, HP & BYOK connectors ship in v0.1.5–v0.3";
+  }
+
+  try {
+    const res = await fetch("/api/party", {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    partyLiveRoot.replaceChildren();
+
+    if (!data.party) {
+      partyLiveRoot.append(buildPartySetupView(currentUser));
+    } else {
+      clearPendingInvite();
+      partyLiveRoot.append(buildActivePartyView(data, currentUser));
+    }
+  } catch {
+    partyLiveRoot.replaceChildren();
+    const errCard = document.createElement("div");
+    errCard.className = "party-header-bar";
+    errCard.textContent = "Failed to load live party data from Cloudflare D1.";
+    partyLiveRoot.append(errCard);
+  }
+}
+
 async function handleSignOut(button) {
   button.disabled = true;
   button.textContent = "Signing out...";
@@ -221,6 +951,7 @@ async function handleSignOut(button) {
     });
   } finally {
     activeAuthError = null;
+    profileEditorOpen = false;
     await loadAuthState();
   }
 }
@@ -269,6 +1000,7 @@ async function loadAuthState() {
 
       authNavSlot.append(pill, signOutBtn);
       renderSignedInBanner(data.user);
+      await loadPartyState(data.user);
       return;
     }
 
@@ -290,12 +1022,15 @@ async function loadAuthState() {
       pendingTag.textContent = "Google Auth: Setup Pending";
       authNavSlot.append(pendingTag);
     }
+
+    await loadPartyState(null);
   } catch {
     authNavSlot.replaceChildren();
     const errTag = document.createElement("span");
     errTag.className = "auth-pending-tag";
     errTag.textContent = "Auth Unavailable";
     authNavSlot.append(errTag);
+    await loadPartyState(null);
   }
 }
 
@@ -319,7 +1054,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.3"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.4"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {
@@ -451,6 +1186,6 @@ if (simulateBtn) {
   simulateBtn.addEventListener("click", runPreviewSync);
 }
 
-checkAuthErrorFromUrl();
+captureInviteAndErrorsFromUrl();
 loadAuthState();
 pingWorkerStatus();
