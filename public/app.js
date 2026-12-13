@@ -1749,7 +1749,7 @@ function buildActionDeck(currentUser, potionStatus) {
   return deck;
 }
 
-function buildLiveFeeds(questsData, challengeData) {
+function buildLiveFeeds(questsData, challengeData, syncRunsData) {
   const fragment = document.createDocumentFragment();
   const split = document.createElement("div");
   split.className = "feed-split-grid";
@@ -2148,11 +2148,13 @@ async function loadPartyState(currentUser) {
         ),
       );
     }
-  } catch {
+  } catch (err) {
+    console.error("loadPartyState failed:", err);
     partyLiveRoot.replaceChildren();
     const errCard = document.createElement("div");
     errCard.className = "party-header-bar";
-    errCard.textContent = "Failed to load live party data from Cloudflare D1.";
+    const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
+    errCard.textContent = `Failed to load live party data from Cloudflare D1.${detail}`;
     partyLiveRoot.append(errCard);
   }
 }
