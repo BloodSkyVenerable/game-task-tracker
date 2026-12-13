@@ -22,6 +22,10 @@ import {
   handleSyncNotion,
 } from "./notion";
 import {
+  handleGetSkillBook,
+  handleSyncObsidian,
+} from "./obsidian";
+import {
   handleCreateParty,
   handleGetParty,
   handleJoinParty,
@@ -42,6 +46,8 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   APP_ENCRYPTION_KEY?: string;
   NOTION_API_BASE?: string;
+  GOOGLE_DRIVE_API_BASE?: string;
+  GOOGLE_OAUTH_TOKEN_URL?: string;
 }
 
 interface RequestWithCf extends Request {
@@ -179,6 +185,14 @@ export default {
       return handleListSyncRuns(request, env);
     }
 
+    if (url.pathname === "/api/sync/obsidian" && request.method === "POST") {
+      return handleSyncObsidian(request, env);
+    }
+
+    if (url.pathname === "/api/skill-book" && request.method === "GET") {
+      return handleGetSkillBook(request, env);
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
       const database = await checkDatabaseStatus(env.DB);
@@ -186,7 +200,7 @@ export default {
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.2.1",
+        version: "0.2.2",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {
@@ -204,7 +218,7 @@ export default {
         partyMode: "2-player co-op & rivalry (BYOK)",
         connectors: {
           notion: "live (Quest Board sync — API 2025-09-03)",
-          obsidianDrive: "planned (Zettelkasten Skill Book)",
+          obsidianDrive: "live (Zettelkasten Skill Book via Drive)",
           googleDocsSheets: "planned",
           hevyTraining: "planned",
           nutritionBridge: "planned (iOS/Android Health Webhook)",

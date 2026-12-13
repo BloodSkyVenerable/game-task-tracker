@@ -230,6 +230,91 @@ async function triggerNotionSync(buttonEl, defaultLabel, setInlineFeedback) {
   }
 }
 
+async function triggerObsidianSync(buttonEl, defaultLabel, setInlineFeedback) {
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "Syncing Obsidian...";
+  }
+  if (setInlineFeedback) {
+    setInlineFeedback("", false);
+  }
+
+  try {
+    const res = await fetch("/api/sync/obsidian", {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const msg = data.error || `Obsidian sync failed (HTTP ${res.status}).`;
+      liveSyncNotice = msg;
+      liveSyncNoticeIsError = true;
+      if (setInlineFeedback) setInlineFeedback(msg, true);
+      if (currentSignedInUser) {
+        await Promise.all([
+          loadPartyState(currentSignedInUser),
+          loadVaultState(currentSignedInUser),
+        ]);
+      }
+      return;
+    }
+
+    const s = data.summary || {};
+    const parts = [];
+    if (s.activitiesCreated > 0) {
+      parts.push(
+        `Synced ${s.notesIndexed} note(s) (${s.activitiesCreated} new activity)`,
+      );
+      parts.push(`+${s.totalXpAwarded} XP`);
+      parts.push(`+${s.totalGoldAwarded} Gold`);
+      if (s.totalChallengePoints > 0) {
+        parts.push(`+${s.totalChallengePoints} Challenge pts`);
+      }
+      if (s.promotedPermanentCount > 0) {
+        parts.push(`${s.promotedPermanentCount} Permanent page(s)`);
+      }
+      if (s.mocCompletedCount > 0) {
+        parts.push(`${s.mocCompletedCount} MOC chapter(s)`);
+      }
+      if (s.cappedCount > 0) {
+        parts.push(`daily 250 XP cap hit on ${s.cappedCount}`);
+      }
+    } else if (s.notesIndexed > 0) {
+      parts.push(
+        `Indexed ${s.notesIndexed} updated Obsidian note(s) (write 50+ words / 2+ wikilinks for mastery)`,
+      );
+    } else {
+      parts.push(
+        `Obsidian Grimoire up to date (${s.scannedFiles ?? 0} markdown files scanned, ${s.unchangedSkipped ?? 0} unchanged)`,
+      );
+    }
+
+    if (s.deferredCount > 0) {
+      parts.push(`${s.deferredCount} more queued — click Sync again to continue`);
+    }
+
+    const msg = parts.join(" · ");
+    liveSyncNotice = msg;
+    liveSyncNoticeIsError = false;
+    if (setInlineFeedback) setInlineFeedback(msg, false);
+
+    await refreshLiveGameplay();
+    if (currentSignedInUser) {
+      await loadVaultState(currentSignedInUser, msg);
+    }
+  } catch {
+    const errMsg = "Network error while syncing Obsidian Drive vault.";
+    liveSyncNotice = errMsg;
+    liveSyncNoticeIsError = true;
+    if (setInlineFeedback) setInlineFeedback(errMsg, true);
+  } finally {
+    if (buttonEl) {
+      buttonEl.disabled = false;
+      buttonEl.textContent = defaultLabel;
+    }
+  }
+}
+
 function formatUtcClock(isoString) {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) {
@@ -568,6 +653,14 @@ function buildPartySetupView(currentUser) {
     triggerNotionSync(syncNotionBtn, "Sync Notion"),
   );
 
+  const syncObsidianBtn = document.createElement("button");
+  syncObsidianBtn.type = "button";
+  syncObsidianBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  syncObsidianBtn.textContent = "Sync Obsidian";
+  syncObsidianBtn.addEventListener("click", () =>
+    triggerObsidianSync(syncObsidianBtn, "Sync Obsidian"),
+  );
+
   const editProfileBtn = document.createElement("button");
   editProfileBtn.type = "button";
   editProfileBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
@@ -579,7 +672,7 @@ function buildPartySetupView(currentUser) {
     loadPartyState(currentUser);
   });
 
-  actions.append(syncNotionBtn, editProfileBtn);
+  actions.append(syncNotionBtn, syncObsidianBtn, editProfileBtn);
   toggleRow.append(introWrap, actions);
   fragment.append(toggleRow);
 
@@ -1903,7 +1996,16 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
       const li = document.createElement("li");
       li.className = "sync-feed-item";
 
+      const s = run.summary || {};
+      const provider =
+        s.provider === "obsidian_drive" ? "obsidian_drive" : "notion";
+
       const left = document.createElement("span");
+      const provTag = document.createElement("span");
+      provTag.className = "sync-feed-tag";
+      provTag.textContent =
+        provider === "obsidian_drive" ? "[OBSIDIAN] " : "[NOTION] ";
+
       const trigTag = document.createElement("span");
       trigTag.className = "sync-feed-tag";
       trigTag.textContent = `[${String(run.triggerType || "manual").toUpperCase()}]`;
@@ -1917,16 +2019,25 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
 
       let detail = "";
       if (isOk) {
-        const s = run.summary || {};
-        detail = ` · ${run.eventsIngested ?? 0} quest(s) · +${s.totalXpAwarded ?? 0} XP · +${s.totalGoldAwarded ?? 0}g`;
-        if (s.hpDamageDealt > 0) {
-          detail += ` · -${s.hpDamageDealt} HP missed daily`;
+        if (provider === "obsidian_drive") {
+          detail = ` · ${s.notesIndexed ?? 0} notes indexed · ${run.eventsIngested ?? 0} activity · +${s.totalXpAwarded ?? 0} XP · +${s.totalGoldAwarded ?? 0}g`;
+          if (s.deferredCount > 0) {
+            detail += ` · ${s.deferredCount} deferred`;
+          }
+          if (s.cappedCount > 0) {
+            detail += ` · daily cap hit`;
+          }
+        } else {
+          detail = ` · ${run.eventsIngested ?? 0} quest(s) · +${s.totalXpAwarded ?? 0} XP · +${s.totalGoldAwarded ?? 0}g`;
+          if (s.hpDamageDealt > 0) {
+            detail += ` · -${s.hpDamageDealt} HP missed daily`;
+          }
         }
       } else {
-        detail = ` · ${run.summary?.error || "Sync failed"}`;
+        detail = ` · ${s.error || "Sync failed"}`;
       }
 
-      left.append(trigTag, statusBadgeSpan, detail);
+      left.append(provTag, trigTag, statusBadgeSpan, detail);
 
       const right = document.createElement("span");
       right.textContent = formatUtcClock(run.startedAt);
@@ -1941,12 +2052,176 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
   return fragment;
 }
 
+function buildGrimoirePanel(skillBookData) {
+  const panel = document.createElement("section");
+  panel.className = "grimoire-panel";
+
+  const title = document.createElement("h3");
+  title.className = "sync-feed-title";
+  title.textContent = "The Grimoire · Obsidian Skill Book";
+  panel.append(title);
+
+  const conn = skillBookData?.connection || {};
+  if (!conn.configured) {
+    const prompt = document.createElement("p");
+    prompt.className = "vault-key-note";
+    prompt.textContent = conn.hasOAuthToken
+      ? "Set your Obsidian Google Drive folder URL/ID in Integration Vault below, click Save Folders, and then click Sync Obsidian to index your Zettelkasten notes."
+      : "Sign in with Google for Drive access, set your Obsidian Google Drive folder URL/ID in Integration Vault below, and click Sync Obsidian to build your Grimoire chapters.";
+    panel.append(prompt);
+
+    if (conn.lastError) {
+      const errNote = document.createElement("p");
+      errNote.className = "vault-error-note";
+      errNote.textContent = `Last error: ${conn.lastError}`;
+      panel.append(errNote);
+    }
+    return panel;
+  }
+
+  const totals = skillBookData?.totals || {};
+  const totalsRow = document.createElement("div");
+  totalsRow.style.display = "flex";
+  totalsRow.style.flexWrap = "wrap";
+  totalsRow.style.gap = "8px";
+  totalsRow.style.marginBottom = "12px";
+
+  const chips = [
+    `${totals.totalNotes ?? 0} notes`,
+    `${totals.permanentCount ?? 0} permanent`,
+    `${totals.mocCount ?? 0} MOC`,
+    `${totals.totalMasteryXp ?? 0} Mastery XP`,
+    `${totals.totalWords ?? 0} words`,
+    `${totals.totalWikilinks ?? 0} links`,
+  ];
+  for (const label of chips) {
+    const chip = document.createElement("span");
+    chip.className = "sync-feed-tag";
+    chip.textContent = label;
+    totalsRow.append(chip);
+  }
+  panel.append(totalsRow);
+
+  if (conn.lastError) {
+    const errNote = document.createElement("p");
+    errNote.className = "vault-error-note";
+    errNote.textContent = `Last sync error: ${conn.lastError}`;
+    panel.append(errNote);
+  }
+
+  const chapters = Array.isArray(skillBookData?.chapters)
+    ? skillBookData.chapters
+    : [];
+  if (chapters.length === 0) {
+    const emptyNote = document.createElement("p");
+    emptyNote.className = "vault-key-note";
+    emptyNote.textContent =
+      "No Markdown notes indexed yet. Click Sync Obsidian to scan your Google Drive folder (up to 250 XP/day).";
+    panel.append(emptyNote);
+  } else {
+    const grid = document.createElement("div");
+    grid.className = "grimoire-chapters-grid";
+
+    for (const ch of chapters) {
+      const card = document.createElement("div");
+      card.className = "grimoire-chapter-card";
+
+      const head = document.createElement("div");
+      head.className = "grimoire-chapter-head";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "grimoire-chapter-name";
+      nameEl.textContent = ch.domain || "General";
+
+      const rankEl = document.createElement("span");
+      rankEl.className = "sync-feed-tag";
+      rankEl.textContent = ch.rankInfo?.rank || "Novice";
+
+      head.append(nameEl, rankEl);
+
+      const metaEl = document.createElement("div");
+      metaEl.className = "grimoire-chapter-meta";
+      let metaText = `${ch.masteryXp ?? 0} XP · ${ch.noteCount ?? 0} note(s) · ${ch.permanentCount ?? 0} perm · ${ch.mocCount ?? 0} MOC`;
+      if (ch.rankInfo?.nextRank) {
+        metaText += ` · Next: ${ch.rankInfo.nextRank} (${ch.rankInfo.nextRankXp} XP)`;
+      }
+      metaEl.textContent = metaText;
+
+      const barTrack = document.createElement("div");
+      barTrack.className = "bar-track";
+      const barFill = document.createElement("div");
+      barFill.className = "bar-fill bar-fill-xp";
+      const pct = Math.max(
+        0,
+        Math.min(100, Number(ch.rankInfo?.progressPct ?? 0)),
+      );
+      barFill.style.width = `${pct}%`;
+      barTrack.append(barFill);
+
+      card.append(head, metaEl, barTrack);
+      grid.append(card);
+    }
+
+    panel.append(grid);
+  }
+
+  const recentNotes = Array.isArray(skillBookData?.recentNotes)
+    ? skillBookData.recentNotes
+    : [];
+  if (recentNotes.length > 0) {
+    const notesTitle = document.createElement("h4");
+    notesTitle.className = "sync-feed-title";
+    notesTitle.style.marginTop = "14px";
+    notesTitle.textContent = "Recent Indexed Notes";
+    panel.append(notesTitle);
+
+    const notesUl = document.createElement("ul");
+    notesUl.className = "sync-feed-list";
+
+    for (const note of recentNotes.slice(0, 8)) {
+      const li = document.createElement("li");
+      li.className = "sync-feed-item";
+
+      const left = document.createElement("span");
+      const rawType = String(note.noteType || "fleeting").toLowerCase();
+      const noteType = ["permanent", "moc", "literature", "fleeting"].includes(
+        rawType,
+      )
+        ? rawType
+        : "fleeting";
+
+      const badge = document.createElement("span");
+      badge.className = `note-type-badge is-${noteType}`;
+      badge.textContent = `[${noteType.toUpperCase()}]`;
+
+      const titleSpan = document.createElement("span");
+      titleSpan.textContent = ` ${note.title || note.filePath || "Untitled"}`;
+
+      const metaSpan = document.createElement("span");
+      metaSpan.textContent = ` · ${note.domain || "General"} · ${note.wordCount ?? 0}w · ${note.wikilinksCount ?? 0} links`;
+
+      left.append(badge, titleSpan, metaSpan);
+
+      const right = document.createElement("span");
+      right.textContent = `+${note.masteryXp ?? 0} XP`;
+
+      li.append(left, right);
+      notesUl.append(li);
+    }
+
+    panel.append(notesUl);
+  }
+
+  return panel;
+}
+
 function buildActivePartyView(
   data,
   currentUser,
   questsData,
   challengeData,
   syncRunsData,
+  skillBookData,
 ) {
   const fragment = document.createDocumentFragment();
   const { party, members } = data;
@@ -1980,6 +2255,14 @@ function buildActivePartyView(
   syncNotionBtn.textContent = "Sync Notion";
   syncNotionBtn.addEventListener("click", () =>
     triggerNotionSync(syncNotionBtn, "Sync Notion"),
+  );
+
+  const syncObsidianBtn = document.createElement("button");
+  syncObsidianBtn.type = "button";
+  syncObsidianBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  syncObsidianBtn.textContent = "Sync Obsidian";
+  syncObsidianBtn.addEventListener("click", () =>
+    triggerObsidianSync(syncObsidianBtn, "Sync Obsidian"),
   );
 
   const copyCodeBtn = document.createElement("button");
@@ -2047,6 +2330,7 @@ function buildActivePartyView(
 
   actions.append(
     syncNotionBtn,
+    syncObsidianBtn,
     copyCodeBtn,
     copyLinkBtn,
     editCharBtn,
@@ -2079,6 +2363,7 @@ function buildActivePartyView(
   fragment.append(
     buildActionDeck(currentUser, questsData?.potionStatus || null),
   );
+  fragment.append(buildGrimoirePanel(skillBookData));
   fragment.append(buildLiveFeeds(questsData, challengeData, syncRunsData));
 
   return fragment;
@@ -2112,12 +2397,14 @@ async function loadPartyState(currentUser) {
   }
 
   try {
-    const [partyRes, questsRes, challengeRes, runsRes] = await Promise.all([
-      fetch("/api/party", { headers: { Accept: "application/json" }, cache: "no-store" }),
-      fetch("/api/quests", { headers: { Accept: "application/json" }, cache: "no-store" }),
-      fetch("/api/challenges/active", { headers: { Accept: "application/json" }, cache: "no-store" }),
-      fetch("/api/sync/runs", { headers: { Accept: "application/json" }, cache: "no-store" }),
-    ]);
+    const [partyRes, questsRes, challengeRes, runsRes, skillBookRes] =
+      await Promise.all([
+        fetch("/api/party", { headers: { Accept: "application/json" }, cache: "no-store" }),
+        fetch("/api/quests", { headers: { Accept: "application/json" }, cache: "no-store" }),
+        fetch("/api/challenges/active", { headers: { Accept: "application/json" }, cache: "no-store" }),
+        fetch("/api/sync/runs", { headers: { Accept: "application/json" }, cache: "no-store" }),
+        fetch("/api/skill-book", { headers: { Accept: "application/json" }, cache: "no-store" }),
+      ]);
 
     if (!partyRes.ok) {
       throw new Error(`HTTP ${partyRes.status}`);
@@ -2127,6 +2414,9 @@ async function loadPartyState(currentUser) {
     const questsData = questsRes.ok ? await questsRes.json() : { activities: [], hpLedger: [], potionStatus: null };
     const challengeData = challengeRes.ok ? await challengeRes.json() : { activeChallenge: null, recentChallenges: [], presets: [] };
     const syncRunsData = runsRes.ok ? await runsRes.json() : { runs: [] };
+    const skillBookData = skillBookRes.ok
+      ? await skillBookRes.json()
+      : { connection: { configured: false, hasOAuthToken: false }, totals: {}, chapters: [], recentNotes: [] };
 
     partyLiveRoot.replaceChildren();
 
@@ -2135,6 +2425,7 @@ async function loadPartyState(currentUser) {
       partyLiveRoot.append(
         buildActionDeck(currentUser, questsData?.potionStatus || null),
       );
+      partyLiveRoot.append(buildGrimoirePanel(skillBookData));
       partyLiveRoot.append(buildLiveFeeds(questsData, challengeData, syncRunsData));
     } else {
       clearPendingInvite();
@@ -2145,6 +2436,7 @@ async function loadPartyState(currentUser) {
           questsData,
           challengeData,
           syncRunsData,
+          skillBookData,
         ),
       );
     }
@@ -2508,6 +2800,19 @@ function buildDriveVaultCard(conn, reloadFn) {
     : "Sign in (or re-sign in) with Google to authorize read-only Google Drive access.";
   card.append(oauthNote);
 
+  if (conn.lastSyncedAt) {
+    const syncMeta = document.createElement("p");
+    syncMeta.className = "vault-key-note";
+    syncMeta.textContent = `Last synced: ${formatUtcClock(conn.lastSyncedAt)}`;
+    card.append(syncMeta);
+  }
+  if (conn.lastError) {
+    const errNote = document.createElement("p");
+    errNote.className = "vault-error-note";
+    errNote.textContent = `Last error: ${conn.lastError}`;
+    card.append(errNote);
+  }
+
   const form = document.createElement("form");
   const obsidianField = createField(
     "vault-drive-obsidian",
@@ -2536,6 +2841,22 @@ function buildDriveVaultCard(conn, reloadFn) {
   saveBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
   saveBtn.textContent = "Save Folders";
   actions.append(saveBtn);
+
+  if (conn.hasSecret && conn.config?.obsidianFolderId) {
+    const syncNowBtn = document.createElement("button");
+    syncNowBtn.type = "button";
+    syncNowBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+    syncNowBtn.textContent = "Sync Obsidian";
+    syncNowBtn.addEventListener("click", () =>
+      triggerObsidianSync(syncNowBtn, "Sync Obsidian", (msg, isErr) => {
+        feedback.className = isErr
+          ? "inline-feedback is-error"
+          : "inline-feedback";
+        feedback.textContent = msg;
+      }),
+    );
+    actions.append(syncNowBtn);
+  }
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -3054,7 +3375,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.2.1"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.2.2"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {

@@ -1447,6 +1447,88 @@ select.pixel-input {
   font-weight: 700;
 }
 
+/* The Grimoire — Obsidian Zettelkasten Skill Book */
+.grimoire-panel {
+  background-color: var(--bg-timber);
+  border: 2px solid var(--border-timber);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  box-shadow: var(--shadow-bevel);
+  margin-bottom: 18px;
+}
+
+.grimoire-chapters-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-top: 12px;
+  margin-bottom: 14px;
+}
+
+.grimoire-chapter-card {
+  background-color: var(--bg-timber-deep);
+  border: 1px solid var(--border-timber);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.grimoire-chapter-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.grimoire-chapter-name {
+  font-family: var(--font-pixel);
+  font-size: 0.82rem;
+  color: var(--ink-cream);
+  text-transform: uppercase;
+}
+
+.grimoire-chapter-meta {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-ash);
+}
+
+.note-type-badge {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border-timber);
+  margin-right: 6px;
+}
+
+.note-type-badge.is-permanent {
+  background-color: rgba(46, 125, 82, 0.25);
+  border-color: var(--emerald-bright);
+  color: #8ee0b0;
+}
+
+.note-type-badge.is-moc {
+  background-color: rgba(198, 139, 36, 0.24);
+  border-color: var(--gold-bright);
+  color: var(--gold-bright);
+}
+
+.note-type-badge.is-literature {
+  background-color: rgba(59, 105, 120, 0.3);
+  border-color: var(--steel-light);
+  color: #b4dce9;
+}
+
+.note-type-badge.is-fleeting {
+  background-color: var(--bg-timber-deep);
+  color: var(--ink-ash);
+}
+
 /* Responsive Breakpoints */
 @media (min-width: 780px) {
   .page-shell {
@@ -1463,7 +1545,8 @@ select.pixel-input {
   .party-setup-grid,
   .vault-grid,
   .action-deck-grid,
-  .feed-split-grid {
+  .feed-split-grid,
+  .grimoire-chapters-grid {
     grid-template-columns: 1fr 1fr;
   }
 }

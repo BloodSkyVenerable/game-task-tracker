@@ -64,6 +64,7 @@ interface SyncRunRow {
 }
 
 export interface NotionSyncSummary {
+  provider: "notion";
   newQuestsIngested: number;
   skippedAlreadySynced: number;
   openQuestsCount: number;
@@ -871,6 +872,7 @@ export async function syncNotionForUser(
     }
 
     const summary: NotionSyncSummary = {
+      provider: "notion",
       newQuestsIngested: newDoneQuests.length,
       skippedAlreadySynced,
       openQuestsCount,
