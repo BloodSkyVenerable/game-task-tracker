@@ -1413,6 +1413,40 @@ select.pixel-input {
   margin-top: 0;
 }
 
+.vault-error-note {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--crimson);
+}
+
+.sync-status-bar {
+  background-color: var(--bg-timber);
+  border: 2px solid var(--border-timber);
+  border-left: 5px solid var(--emerald-bright);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ink-cream);
+  margin-bottom: 18px;
+}
+
+.sync-status-bar.is-error {
+  border-left-color: var(--crimson);
+  color: #ffb8b0;
+}
+
+.sync-run-status-ok {
+  color: var(--emerald-bright);
+  font-weight: 700;
+}
+
+.sync-run-status-err {
+  color: #e47164;
+  font-weight: 700;
+}
+
 /* Responsive Breakpoints */
 @media (min-width: 780px) {
   .page-shell {

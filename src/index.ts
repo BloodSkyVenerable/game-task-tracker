@@ -18,6 +18,10 @@ import {
 } from "./connections";
 import { checkDatabaseStatus } from "./db";
 import {
+  handleListSyncRuns,
+  handleSyncNotion,
+} from "./notion";
+import {
   handleCreateParty,
   handleGetParty,
   handleJoinParty,
@@ -37,6 +41,7 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   APP_ENCRYPTION_KEY?: string;
+  NOTION_API_BASE?: string;
 }
 
 interface RequestWithCf extends Request {
@@ -166,6 +171,14 @@ export default {
       return handleSettleChallenge(request, env, settleMatch[1]);
     }
 
+    if (url.pathname === "/api/sync/notion" && request.method === "POST") {
+      return handleSyncNotion(request, env);
+    }
+
+    if (url.pathname === "/api/sync/runs" && request.method === "GET") {
+      return handleListSyncRuns(request, env);
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
       const database = await checkDatabaseStatus(env.DB);
@@ -173,7 +186,7 @@ export default {
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.1.6",
+        version: "0.2.1",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {
@@ -190,7 +203,7 @@ export default {
         },
         partyMode: "2-player co-op & rivalry (BYOK)",
         connectors: {
-          notion: "planned (Quest Board)",
+          notion: "live (Quest Board sync — API 2025-09-03)",
           obsidianDrive: "planned (Zettelkasten Skill Book)",
           googleDocsSheets: "planned",
           hevyTraining: "planned",

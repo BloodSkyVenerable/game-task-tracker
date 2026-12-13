@@ -143,6 +143,92 @@ let liveHpNotice = "";
 let liveHpNoticeIsError = false;
 let liveChallengeNotice = "";
 let liveChallengeNoticeIsError = false;
+let liveSyncNotice = "";
+let liveSyncNoticeIsError = false;
+
+async function triggerNotionSync(buttonEl, defaultLabel, setInlineFeedback) {
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "Syncing Notion...";
+  }
+  if (setInlineFeedback) {
+    setInlineFeedback("", false);
+  }
+
+  try {
+    const res = await fetch("/api/sync/notion", {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const msg = data.error || `Notion sync failed (HTTP ${res.status}).`;
+      liveSyncNotice = msg;
+      liveSyncNoticeIsError = true;
+      if (setInlineFeedback) setInlineFeedback(msg, true);
+      if (currentSignedInUser) {
+        await Promise.all([
+          loadPartyState(currentSignedInUser),
+          loadVaultState(currentSignedInUser),
+        ]);
+      }
+      return;
+    }
+
+    const s = data.summary || {};
+    const parts = [];
+    if (s.newQuestsIngested > 0) {
+      parts.push(`Synced ${s.newQuestsIngested} Notion quest(s)`);
+      parts.push(`+${s.totalXpAwarded} XP`);
+      parts.push(`+${s.totalGoldAwarded} Gold`);
+      if (s.totalChallengePoints > 0) {
+        parts.push(`+${s.totalChallengePoints} Challenge pts`);
+      }
+      if (s.totalHpRecovered > 0) {
+        parts.push(`+${s.totalHpRecovered} HP healed`);
+      }
+      if (s.questsCappedCount > 0) {
+        parts.push(`daily 300 XP cap hit on ${s.questsCappedCount}`);
+      }
+    } else {
+      parts.push(
+        `Notion up to date (${s.skippedAlreadySynced ?? 0} already synced · ${s.openQuestsCount ?? 0} open)`,
+      );
+    }
+
+    if (s.hpDamageDealt > 0) {
+      parts.push(
+        `Overdue yesterday daily: -${s.hpDamageDealt} HP${s.hpPenaltyFallen ? " (0 HP FALLEN!)" : ""}`,
+      );
+    } else if (s.restGraceRecorded) {
+      parts.push("Planned Rest applied for yesterday (0 HP)");
+    }
+
+    if (s.dataSourceAutoDiscovered) {
+      parts.push("Data Source ID auto-discovered");
+    }
+
+    const msg = parts.join(" · ");
+    liveSyncNotice = msg;
+    liveSyncNoticeIsError = Boolean(s.hpPenaltyFallen);
+    if (setInlineFeedback) setInlineFeedback(msg, Boolean(s.hpPenaltyFallen));
+
+    await refreshLiveGameplay();
+    if (currentSignedInUser) {
+      await loadVaultState(currentSignedInUser, msg);
+    }
+  } catch {
+    const errMsg = "Network error while syncing Notion Quest Board.";
+    liveSyncNotice = errMsg;
+    liveSyncNoticeIsError = true;
+    if (setInlineFeedback) setInlineFeedback(errMsg, true);
+  } finally {
+    if (buttonEl) {
+      buttonEl.disabled = false;
+      buttonEl.textContent = defaultLabel;
+    }
+  }
+}
 
 function formatUtcClock(isoString) {
   const date = new Date(isoString);
@@ -447,6 +533,15 @@ function buildProfileEditorPanel(currentUser) {
   return panel;
 }
 
+function buildSyncStatusBarIfPresent() {
+  if (!liveSyncNotice) return null;
+  const bar = document.createElement("div");
+  bar.className = `sync-status-bar${liveSyncNoticeIsError ? " is-error" : ""}`;
+  bar.setAttribute("role", "status");
+  bar.textContent = liveSyncNotice;
+  return bar;
+}
+
 function buildPartySetupView(currentUser) {
   const fragment = document.createDocumentFragment();
 
@@ -462,6 +557,17 @@ function buildPartySetupView(currentUser) {
   introMeta.textContent = `Signed in as ${currentUser.displayName} · ${currentUser.classTitle} · ${currentUser.timezone}`;
   introWrap.append(introTitle, introMeta);
 
+  const actions = document.createElement("div");
+  actions.className = "party-header-actions";
+
+  const syncNotionBtn = document.createElement("button");
+  syncNotionBtn.type = "button";
+  syncNotionBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  syncNotionBtn.textContent = "Sync Notion";
+  syncNotionBtn.addEventListener("click", () =>
+    triggerNotionSync(syncNotionBtn, "Sync Notion"),
+  );
+
   const editProfileBtn = document.createElement("button");
   editProfileBtn.type = "button";
   editProfileBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
@@ -473,8 +579,12 @@ function buildPartySetupView(currentUser) {
     loadPartyState(currentUser);
   });
 
-  toggleRow.append(introWrap, editProfileBtn);
+  actions.append(syncNotionBtn, editProfileBtn);
+  toggleRow.append(introWrap, actions);
   fragment.append(toggleRow);
+
+  const syncBar = buildSyncStatusBarIfPresent();
+  if (syncBar) fragment.append(syncBar);
 
   if (profileEditorOpen) {
     fragment.append(buildProfileEditorPanel(currentUser));
@@ -1778,10 +1888,66 @@ function buildLiveFeeds(questsData, challengeData) {
     fragment.append(pastPanel);
   }
 
+  const syncRuns = Array.isArray(syncRunsData?.runs) ? syncRunsData.runs : [];
+  if (syncRuns.length > 0) {
+    const runsPanel = document.createElement("div");
+    runsPanel.className = "sync-feed";
+    runsPanel.style.marginTop = recentChallenges.length > 0 ? "18px" : "0";
+    const runsTitle = document.createElement("h3");
+    runsTitle.className = "sync-feed-title";
+    runsTitle.textContent = "Recent Sync Runs";
+    const runsUl = document.createElement("ul");
+    runsUl.className = "sync-feed-list";
+
+    for (const run of syncRuns.slice(0, 6)) {
+      const li = document.createElement("li");
+      li.className = "sync-feed-item";
+
+      const left = document.createElement("span");
+      const trigTag = document.createElement("span");
+      trigTag.className = "sync-feed-tag";
+      trigTag.textContent = `[${String(run.triggerType || "manual").toUpperCase()}]`;
+
+      const statusBadgeSpan = document.createElement("span");
+      const isOk = run.status === "ok";
+      statusBadgeSpan.className = isOk
+        ? "sync-run-status-ok"
+        : "sync-run-status-err";
+      statusBadgeSpan.textContent = isOk ? " OK" : " ERROR";
+
+      let detail = "";
+      if (isOk) {
+        const s = run.summary || {};
+        detail = ` · ${run.eventsIngested ?? 0} quest(s) · +${s.totalXpAwarded ?? 0} XP · +${s.totalGoldAwarded ?? 0}g`;
+        if (s.hpDamageDealt > 0) {
+          detail += ` · -${s.hpDamageDealt} HP missed daily`;
+        }
+      } else {
+        detail = ` · ${run.summary?.error || "Sync failed"}`;
+      }
+
+      left.append(trigTag, statusBadgeSpan, detail);
+
+      const right = document.createElement("span");
+      right.textContent = formatUtcClock(run.startedAt);
+      li.append(left, right);
+      runsUl.append(li);
+    }
+
+    runsPanel.append(runsTitle, runsUl);
+    fragment.append(runsPanel);
+  }
+
   return fragment;
 }
 
-function buildActivePartyView(data, currentUser, questsData, challengeData) {
+function buildActivePartyView(
+  data,
+  currentUser,
+  questsData,
+  challengeData,
+  syncRunsData,
+) {
   const fragment = document.createDocumentFragment();
   const { party, members } = data;
 
@@ -1807,6 +1973,14 @@ function buildActivePartyView(data, currentUser, questsData, challengeData) {
 
   const actions = document.createElement("div");
   actions.className = "party-header-actions";
+
+  const syncNotionBtn = document.createElement("button");
+  syncNotionBtn.type = "button";
+  syncNotionBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  syncNotionBtn.textContent = "Sync Notion";
+  syncNotionBtn.addEventListener("click", () =>
+    triggerNotionSync(syncNotionBtn, "Sync Notion"),
+  );
 
   const copyCodeBtn = document.createElement("button");
   copyCodeBtn.type = "button";
@@ -1871,9 +2045,18 @@ function buildActivePartyView(data, currentUser, questsData, challengeData) {
     }
   });
 
-  actions.append(copyCodeBtn, copyLinkBtn, editCharBtn, leaveBtn);
+  actions.append(
+    syncNotionBtn,
+    copyCodeBtn,
+    copyLinkBtn,
+    editCharBtn,
+    leaveBtn,
+  );
   headerBar.append(leftCol, actions);
   fragment.append(headerBar);
+
+  const syncBar = buildSyncStatusBarIfPresent();
+  if (syncBar) fragment.append(syncBar);
 
   if (profileEditorOpen) {
     fragment.append(buildProfileEditorPanel(currentUser));
@@ -1896,7 +2079,7 @@ function buildActivePartyView(data, currentUser, questsData, challengeData) {
   fragment.append(
     buildActionDeck(currentUser, questsData?.potionStatus || null),
   );
-  fragment.append(buildLiveFeeds(questsData, challengeData));
+  fragment.append(buildLiveFeeds(questsData, challengeData, syncRunsData));
 
   return fragment;
 }
@@ -1925,14 +2108,15 @@ async function loadPartyState(currentUser) {
   }
   if (partySectionNoteEl) {
     partySectionNoteEl.textContent =
-      "Live Cloudflare D1 character sheets, quests, Hardcore HP & weekly challenges";
+      "Live Cloudflare D1 character sheets, Notion sync, quests & weekly challenges";
   }
 
   try {
-    const [partyRes, questsRes, challengeRes] = await Promise.all([
+    const [partyRes, questsRes, challengeRes, runsRes] = await Promise.all([
       fetch("/api/party", { headers: { Accept: "application/json" }, cache: "no-store" }),
       fetch("/api/quests", { headers: { Accept: "application/json" }, cache: "no-store" }),
       fetch("/api/challenges/active", { headers: { Accept: "application/json" }, cache: "no-store" }),
+      fetch("/api/sync/runs", { headers: { Accept: "application/json" }, cache: "no-store" }),
     ]);
 
     if (!partyRes.ok) {
@@ -1942,6 +2126,7 @@ async function loadPartyState(currentUser) {
     const partyData = await partyRes.json();
     const questsData = questsRes.ok ? await questsRes.json() : { activities: [], hpLedger: [], potionStatus: null };
     const challengeData = challengeRes.ok ? await challengeRes.json() : { activeChallenge: null, recentChallenges: [], presets: [] };
+    const syncRunsData = runsRes.ok ? await runsRes.json() : { runs: [] };
 
     partyLiveRoot.replaceChildren();
 
@@ -1950,11 +2135,17 @@ async function loadPartyState(currentUser) {
       partyLiveRoot.append(
         buildActionDeck(currentUser, questsData?.potionStatus || null),
       );
-      partyLiveRoot.append(buildLiveFeeds(questsData, challengeData));
+      partyLiveRoot.append(buildLiveFeeds(questsData, challengeData, syncRunsData));
     } else {
       clearPendingInvite();
       partyLiveRoot.append(
-        buildActivePartyView(partyData, currentUser, questsData, challengeData),
+        buildActivePartyView(
+          partyData,
+          currentUser,
+          questsData,
+          challengeData,
+          syncRunsData,
+        ),
       );
     }
   } catch {
@@ -2195,6 +2386,20 @@ function buildNotionVaultCard(conn, reloadFn) {
     conn,
   );
 
+  if (conn.lastSyncedAt) {
+    const syncNote = document.createElement("p");
+    syncNote.className = "vault-key-note";
+    syncNote.textContent = `Last synced: ${formatUtcClock(conn.lastSyncedAt)}`;
+    card.append(syncNote);
+  }
+
+  if (conn.lastError) {
+    const errNote = document.createElement("p");
+    errNote.className = "vault-error-note";
+    errNote.textContent = `Last error: ${conn.lastError}`;
+    card.append(errNote);
+  }
+
   const form = document.createElement("form");
   const dbField = createField("vault-notion-db", "Database URL or ID", {
     value: conn.config.databaseId || "",
@@ -2231,8 +2436,19 @@ function buildNotionVaultCard(conn, reloadFn) {
   saveBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
   saveBtn.textContent = "Save Notion";
   actions.append(saveBtn);
+
   if (conn.configured) {
-    actions.append(attachClearButton("notion", feedback, reloadFn));
+    const syncNowBtn = document.createElement("button");
+    syncNowBtn.type = "button";
+    syncNowBtn.className = "pixel-btn pixel-btn-primary pixel-btn-sm";
+    syncNowBtn.textContent = "Sync Now";
+    syncNowBtn.addEventListener("click", () => {
+      triggerNotionSync(syncNowBtn, "Sync Now", (msg, isErr) => {
+        feedback.className = `inline-feedback ${isErr ? "is-error" : "is-ok"}`;
+        feedback.textContent = msg;
+      });
+    });
+    actions.append(syncNowBtn, attachClearButton("notion", feedback, reloadFn));
   }
 
   form.addEventListener("submit", async (e) => {
@@ -2753,6 +2969,8 @@ async function handleSignOut(button) {
     liveHpNoticeIsError = false;
     liveChallengeNotice = "";
     liveChallengeNoticeIsError = false;
+    liveSyncNotice = "";
+    liveSyncNoticeIsError = false;
     await loadAuthState();
   }
 }
@@ -2834,7 +3052,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.6"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.2.1"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {

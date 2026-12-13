@@ -487,6 +487,9 @@ export async function handleSaveConnection(
 
     nextStatus = "active";
     nextConfig = {
+      ...(typeof existingConfig.lastEvaluatedDailyDate === "string"
+        ? { lastEvaluatedDailyDate: existingConfig.lastEvaluatedDailyDate }
+        : {}),
       databaseId,
       dataSourceId,
       keyHint: nextKeyHint,
