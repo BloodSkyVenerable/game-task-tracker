@@ -6,6 +6,11 @@ import {
   handleGoogleAuthStart,
 } from "./auth";
 import {
+  handleCreateChallenge,
+  handleGetActiveChallenge,
+  handleSettleChallenge,
+} from "./challenges";
+import {
   handleDeleteConnection,
   handleListConnections,
   handleRotateHealthWebhook,
@@ -19,6 +24,12 @@ import {
   handleLeaveParty,
   handleUpdateProfile,
 } from "./party";
+import {
+  handleDrinkPotion,
+  handleListQuests,
+  handleLogHpEvent,
+  handleLogQuest,
+} from "./quests";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -123,6 +134,38 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/quests") {
+      if (request.method === "GET") {
+        return handleListQuests(request, env);
+      }
+      if (request.method === "POST") {
+        return handleLogQuest(request, env);
+      }
+    }
+
+    if (url.pathname === "/api/hp/potion" && request.method === "POST") {
+      return handleDrinkPotion(request, env);
+    }
+
+    if (url.pathname === "/api/hp/event" && request.method === "POST") {
+      return handleLogHpEvent(request, env);
+    }
+
+    if (url.pathname === "/api/challenges/active" && request.method === "GET") {
+      return handleGetActiveChallenge(request, env);
+    }
+
+    if (url.pathname === "/api/challenges" && request.method === "POST") {
+      return handleCreateChallenge(request, env);
+    }
+
+    const settleMatch = url.pathname.match(
+      /^\/api\/challenges\/([0-9a-fA-F-]+)\/settle$/,
+    );
+    if (settleMatch && request.method === "POST") {
+      return handleSettleChallenge(request, env, settleMatch[1]);
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
       const database = await checkDatabaseStatus(env.DB);
@@ -130,7 +173,7 @@ export default {
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.1.5",
+        version: "0.1.6",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {

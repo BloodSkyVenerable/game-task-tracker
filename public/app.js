@@ -26,8 +26,35 @@ const syncFeedList = document.getElementById("sync-feed-list");
 
 const PENDING_INVITE_KEY = "gtt_pending_invite";
 
+const CORE_STAT_OPTIONS = [
+  ["STR", "STR — Strength (Lifting)"],
+  ["END", "END — Endurance (Cardio)"],
+  ["VIT", "VIT — Vitality (Fuel / Sleep)"],
+  ["INT", "INT — Intelligence (CS / Docs)"],
+  ["WIS", "WIS — Wisdom (Obsidian / Study)"],
+  ["DIS", "DIS — Discipline (Consistency)"],
+];
+
+const QUEST_DIFFICULTY_META = {
+  trivial: { label: "Trivial (+20 XP · +8g · +5 Challenge pts)", xp: 20, gold: 8, primary: 1, secondary: 0, challenge: 5 },
+  easy: { label: "Easy (+45 XP · +15g · +10 Challenge pts)", xp: 45, gold: 15, primary: 1, secondary: 0, challenge: 10 },
+  medium: { label: "Medium (+85 XP · +25g · +20 Challenge pts)", xp: 85, gold: 25, primary: 2, secondary: 1, challenge: 20 },
+  hard: { label: "Hard (+140 XP · +40g · +35 Challenge pts)", xp: 140, gold: 40, primary: 3, secondary: 1, challenge: 35 },
+  epic: { label: "Epic (+220 XP · +65g · +55 Challenge pts)", xp: 220, gold: 65, primary: 5, secondary: 2, challenge: 55 },
+};
+
+const HP_REASON_LABELS = {
+  missed_daily: "MISSED",
+  ghost_day: "GHOST DAY",
+  rest_grace: "REST GRACE",
+  potion: "POTION",
+  vit_recovery: "VIT HEAL",
+  training_recovery: "TRAIN HEAL",
+  fallen_penalty: "0-HP FALLEN",
+};
+
 const AI_PRESET_DEFAULTS = {
-  google_ai_studio: { label: "Google AI Studio (Gemini)", model: "gemini-2.5-flash", baseUrl: "" },
+  google_ai_studio: { label: "Google AI Studio (Gemini)", model: "gemini-3.5-flash-lite", baseUrl: "" },
   openai: { label: "OpenAI", model: "gpt-4o-mini", baseUrl: "" },
   anthropic: { label: "Anthropic (Claude)", model: "claude-3-5-haiku-latest", baseUrl: "" },
   openrouter: { label: "OpenRouter", model: "google/gemini-2.5-flash", baseUrl: "https://openrouter.ai/api/v1" },
@@ -110,6 +137,12 @@ const AUTH_ERROR_MESSAGES = {
 let sampleCursor = 0;
 let activeAuthError = null;
 let profileEditorOpen = false;
+let currentSignedInUser = null;
+let liveQuestNotice = "";
+let liveHpNotice = "";
+let liveHpNoticeIsError = false;
+let liveChallengeNotice = "";
+let liveChallengeNoticeIsError = false;
 
 function formatUtcClock(isoString) {
   const date = new Date(isoString);
@@ -602,7 +635,47 @@ function buildPartySetupView(currentUser) {
   return fragment;
 }
 
-function buildMemberCard(member, slotIndex) {
+async function triggerPotionDrink(setFeedbackFn, buttonEl) {
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "Brewing...";
+  }
+  try {
+    const res = await fetch("/api/hp/potion", {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      const errMsg = data.error || "Could not drink Healing Potion.";
+      if (setFeedbackFn) {
+        setFeedbackFn(errMsg, true);
+      } else {
+        liveHpNotice = errMsg;
+        liveHpNoticeIsError = true;
+      }
+      return;
+    }
+
+    liveHpNotice = `Drank Healing Potion: +${data.healed} HP (now ${data.hpAfter} HP, -100 Gold).`;
+    liveHpNoticeIsError = false;
+    await refreshLiveGameplay();
+  } catch {
+    if (setFeedbackFn) {
+      setFeedbackFn("Network error while drinking potion.", true);
+    } else {
+      liveHpNotice = "Network error while drinking potion.";
+      liveHpNoticeIsError = true;
+    }
+  } finally {
+    if (buttonEl) {
+      buttonEl.disabled = false;
+      buttonEl.textContent = "Drink Potion (100g → +30 HP)";
+    }
+  }
+}
+
+function buildMemberCard(member, slotIndex, potionStatus) {
   const card = document.createElement("article");
   card.className = "adventurer-ledger";
 
@@ -742,6 +815,35 @@ function buildMemberCard(member, slotIndex) {
   pillsRow.append(goldPill, streakPill);
 
   card.append(header, vitalBars, statLine, pillsRow);
+
+  if (member.isCurrentUser && potionStatus) {
+    const potionRow = document.createElement("div");
+    potionRow.className = "member-potion-row";
+
+    const potionBtn = document.createElement("button");
+    potionBtn.type = "button";
+    potionBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+    potionBtn.textContent = "Drink Potion (100g → +30 HP)";
+    potionBtn.disabled = !potionStatus.canDrink;
+
+    const potionNote = document.createElement("span");
+    potionNote.className = "adventurer-class";
+    potionNote.textContent = potionStatus.canDrink
+      ? "Emergency heal ready (48h cooldown)"
+      : potionStatus.reason || "Potion unavailable";
+
+    potionBtn.addEventListener("click", () => {
+      triggerPotionDrink((msg, isErr) => {
+        liveHpNotice = msg;
+        liveHpNoticeIsError = isErr;
+        potionNote.textContent = msg;
+      }, potionBtn);
+    });
+
+    potionRow.append(potionBtn, potionNote);
+    card.append(potionRow);
+  }
+
   return card;
 }
 
@@ -789,7 +891,897 @@ function buildWaitingSlotCard(party) {
   return card;
 }
 
-function buildActivePartyView(data, currentUser) {
+function buildWeeklyChallengePanel(challengeData) {
+  const panel = document.createElement("section");
+  panel.className = "challenge-panel";
+  panel.setAttribute("aria-live", "polite");
+
+  const presets = Array.isArray(challengeData?.presets)
+    ? challengeData.presets
+    : [];
+  const active = challengeData?.activeChallenge || null;
+
+  if (active) {
+    const top = document.createElement("div");
+    top.className = "boss-top";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "boss-name";
+    nameEl.textContent = `Weekly Challenge: ${active.title}`;
+
+    const scoreEl = document.createElement("span");
+    scoreEl.className = "boss-hp-text";
+    scoreEl.textContent =
+      active.mode === "coop"
+        ? `${active.sharedNetPoints.toLocaleString()} / ${active.targetPoints.toLocaleString()} pts (${active.progressPct}%)`
+        : `Target: ${active.targetPoints.toLocaleString()} pts (${active.progressPct}% lead)`;
+
+    top.append(nameEl, scoreEl);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "challenge-head-meta";
+
+    const modeBadge = document.createElement("span");
+    modeBadge.className = `challenge-badge ${
+      active.mode === "pvp" ? "is-pvp" : "is-coop"
+    }`;
+    modeBadge.textContent =
+      active.mode === "pvp" ? "1v1 PVP DUEL" : "CO-OP CHALLENGE";
+    metaRow.append(modeBadge);
+
+    for (const stat of active.targetStats || []) {
+      const chip = document.createElement("span");
+      chip.className = "stat-chip";
+      chip.textContent = stat;
+      metaRow.append(chip);
+    }
+
+    const datesSpan = document.createElement("span");
+    datesSpan.className = "section-note";
+    datesSpan.textContent = `${active.weekStart} → ${active.weekEnd}`;
+    metaRow.append(datesSpan);
+
+    if (active.mode === "pvp" && active.goldWager > 0) {
+      const wagerChip = document.createElement("span");
+      wagerChip.className = "stat-chip";
+      wagerChip.textContent = `Wager: ${active.goldWager}g`;
+      metaRow.append(wagerChip);
+    }
+
+    const rewardSpan = document.createElement("span");
+    rewardSpan.className = "section-note";
+    rewardSpan.textContent =
+      active.mode === "pvp"
+        ? `Winner Reward: +${active.rewardPreview.gold}g${active.goldWager > 0 ? ` (+${active.goldWager}g wager)` : ""} · +${active.rewardPreview.xp} XP`
+        : `Co-op Reward: +${active.rewardPreview.gold}g · +${active.rewardPreview.xp} XP each`;
+    metaRow.append(rewardSpan);
+
+    panel.append(top, metaRow);
+
+    if (active.mode === "coop") {
+      const track = document.createElement("div");
+      track.className = "bar-track";
+      const fill = document.createElement("div");
+      fill.className = `bar-fill ${active.targetMet ? "bar-fill-xp" : "bar-fill-boss"}`;
+      fill.style.width = `${active.progressPct}%`;
+      track.append(fill);
+      panel.append(track);
+    }
+
+    const trackList = document.createElement("div");
+    trackList.className = "pvp-track-list";
+    for (const contrib of active.contributions || []) {
+      const row = document.createElement("div");
+      row.className = "pvp-track-row";
+
+      const labels = document.createElement("div");
+      labels.className = "pvp-track-labels";
+      const leftLabel = document.createElement("span");
+      leftLabel.textContent = contrib.isCurrentUser
+        ? `${contrib.displayName} (You)`
+        : contrib.displayName;
+      const rightLabel = document.createElement("span");
+      rightLabel.textContent =
+        contrib.penaltyPoints > 0
+          ? `${contrib.netPoints} / ${active.targetPoints} pts (-${contrib.penaltyPoints} Fallen setback)`
+          : `${contrib.netPoints} / ${active.targetPoints} pts`;
+      labels.append(leftLabel, rightLabel);
+
+      const barTrack = document.createElement("div");
+      barTrack.className = "bar-track";
+      const barFill = document.createElement("div");
+      barFill.className = `bar-fill ${
+        contrib.isCurrentUser ? "bar-fill-xp" : "bar-fill-boss"
+      }`;
+      barFill.style.width = `${contrib.progressPct}%`;
+      barTrack.append(barFill);
+
+      row.append(labels, barTrack);
+      trackList.append(row);
+    }
+    panel.append(trackList);
+
+    const feedback = document.createElement("p");
+    feedback.className = "inline-feedback";
+    if (liveChallengeNotice) {
+      feedback.classList.add(liveChallengeNoticeIsError ? "is-error" : "is-ok");
+      feedback.textContent = liveChallengeNotice;
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "vault-actions";
+    actions.style.marginTop = "14px";
+
+    let confirmSettle = false;
+    let settleTimer = null;
+    const settleBtn = document.createElement("button");
+    settleBtn.type = "button";
+    settleBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+    settleBtn.textContent = "Settle Challenge";
+
+    settleBtn.addEventListener("click", async () => {
+      if (active.mode === "coop" && !active.targetMet && !confirmSettle) {
+        confirmSettle = true;
+        settleBtn.textContent = "Target Not Met — Settle Anyway?";
+        settleTimer = window.setTimeout(() => {
+          confirmSettle = false;
+          settleBtn.textContent = "Settle Challenge";
+        }, 3500);
+        return;
+      }
+
+      if (settleTimer) window.clearTimeout(settleTimer);
+      settleBtn.disabled = true;
+      settleBtn.textContent = "Settling...";
+      feedback.className = "inline-feedback";
+      feedback.textContent = "";
+
+      try {
+        const res = await fetch(`/api/challenges/${active.id}/settle`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ action: "settle" }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          feedback.classList.add("is-error");
+          feedback.textContent = data.error || "Failed to settle challenge.";
+          return;
+        }
+        liveChallengeNotice = data.summary || "Challenge settled.";
+        liveChallengeNoticeIsError = data.status === "failed";
+        await refreshLiveGameplay();
+      } catch {
+        feedback.classList.add("is-error");
+        feedback.textContent = "Network error while settling challenge.";
+      } finally {
+        settleBtn.disabled = false;
+        settleBtn.textContent = "Settle Challenge";
+      }
+    });
+
+    let confirmCancel = false;
+    let cancelTimer = null;
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
+    cancelBtn.textContent = "Cancel";
+
+    cancelBtn.addEventListener("click", async () => {
+      if (!confirmCancel) {
+        confirmCancel = true;
+        cancelBtn.textContent = "Confirm Cancel?";
+        cancelTimer = window.setTimeout(() => {
+          confirmCancel = false;
+          cancelBtn.textContent = "Cancel";
+        }, 3500);
+        return;
+      }
+
+      if (cancelTimer) window.clearTimeout(cancelTimer);
+      cancelBtn.disabled = true;
+      cancelBtn.textContent = "Cancelling...";
+      try {
+        const res = await fetch(`/api/challenges/${active.id}/settle`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ action: "cancel" }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          feedback.classList.add("is-error");
+          feedback.textContent = data.error || "Failed to cancel challenge.";
+          return;
+        }
+        liveChallengeNotice = data.summary || "Challenge cancelled.";
+        liveChallengeNoticeIsError = false;
+        await refreshLiveGameplay();
+      } catch {
+        feedback.classList.add("is-error");
+        feedback.textContent = "Network error while cancelling challenge.";
+      } finally {
+        cancelBtn.disabled = false;
+        cancelBtn.textContent = "Cancel";
+      }
+    });
+
+    actions.append(settleBtn, cancelBtn);
+    panel.append(actions, feedback);
+    return panel;
+  }
+
+  // No active challenge -> show Launcher Form
+  const top = document.createElement("div");
+  top.className = "boss-top";
+  const heading = document.createElement("span");
+  heading.className = "boss-name";
+  heading.textContent = "Launch Stat-Driven Weekly Challenge";
+  const subTag = document.createElement("span");
+  subTag.className = "section-note";
+  subTag.textContent = "Quests matching target stats automatically score Challenge pts";
+  top.append(heading, subTag);
+  panel.append(top);
+
+  const form = document.createElement("form");
+  const grid = document.createElement("div");
+  grid.className = "challenge-form-grid";
+
+  const presetOptions = presets.map((p) => [
+    p.id,
+    `${p.title} (${p.targetStats.join("+")} · ${p.mode.toUpperCase()})`,
+  ]);
+  presetOptions.push(["custom", "Custom Challenge"]);
+
+  const defaultPreset = presets[0] || {
+    id: "arcane_cs_sprint",
+    title: "Arcane CS Sprint",
+    mode: "coop",
+    targetStats: ["INT", "DIS"],
+    targetPoints: 180,
+  };
+
+  const presetField = createField("challenge-preset", "Archetype Preset", {
+    tag: "select",
+    options: presetOptions,
+    value: defaultPreset.id,
+  });
+
+  const titleField = createField("challenge-title", "Challenge Title", {
+    value: defaultPreset.title,
+    placeholder: "e.g. Arcane CS Sprint",
+    required: true,
+  });
+
+  const modeField = createField("challenge-mode", "Mode", {
+    tag: "select",
+    options: [
+      ["coop", "Co-op (Shared Target)"],
+      ["pvp", "1v1 PvP Duel"],
+    ],
+    value: defaultPreset.mode,
+  });
+
+  const targetField = createField("challenge-target", "Target Points", {
+    type: "number",
+    min: 40,
+    max: 2000,
+    value: defaultPreset.targetPoints,
+    required: true,
+  });
+
+  const wagerField = createField("challenge-wager", "PvP Gold Wager", {
+    type: "number",
+    min: 0,
+    max: 500,
+    value: 0,
+  });
+  wagerField.group.hidden = defaultPreset.mode !== "pvp";
+
+  const durationField = createField("challenge-duration", "Days (3–14)", {
+    type: "number",
+    min: 3,
+    max: 14,
+    value: 7,
+    required: true,
+  });
+
+  grid.append(
+    presetField.group,
+    titleField.group,
+    modeField.group,
+    targetField.group,
+    wagerField.group,
+    durationField.group,
+  );
+
+  // Target Stat Checkboxes
+  const statsGroup = document.createElement("div");
+  statsGroup.className = "field-group";
+  const statsLabel = document.createElement("span");
+  statsLabel.className = "field-label";
+  statsLabel.textContent = "Target Stats (1–6)";
+  const statsGrid = document.createElement("div");
+  statsGrid.className = "stat-check-grid";
+
+  const statCheckboxes = new Map();
+  for (const [statCode] of CORE_STAT_OPTIONS) {
+    const pillLabel = document.createElement("label");
+    pillLabel.className = "stat-check-pill";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = statCode;
+    checkbox.checked = (defaultPreset.targetStats || []).includes(statCode);
+    statCheckboxes.set(statCode, checkbox);
+    const codeText = document.createElement("span");
+    codeText.textContent = statCode;
+    pillLabel.append(checkbox, codeText);
+    statsGrid.append(pillLabel);
+  }
+  statsGroup.append(statsLabel, statsGrid);
+
+  modeField.control.addEventListener("change", () => {
+    wagerField.group.hidden = modeField.control.value !== "pvp";
+    if (modeField.control.value !== "pvp") {
+      wagerField.control.value = "0";
+    }
+  });
+
+  presetField.control.addEventListener("change", () => {
+    const chosen = presets.find((p) => p.id === presetField.control.value);
+    if (!chosen) return;
+    titleField.control.value = chosen.title;
+    modeField.control.value = chosen.mode;
+    targetField.control.value = String(chosen.targetPoints);
+    wagerField.group.hidden = chosen.mode !== "pvp";
+    if (chosen.mode !== "pvp") wagerField.control.value = "0";
+    for (const [statCode, cb] of statCheckboxes.entries()) {
+      cb.checked = chosen.targetStats.includes(statCode);
+    }
+  });
+
+  const feedback = document.createElement("p");
+  feedback.className = "inline-feedback";
+  if (liveChallengeNotice) {
+    feedback.classList.add(liveChallengeNoticeIsError ? "is-error" : "is-ok");
+    feedback.textContent = liveChallengeNotice;
+  }
+
+  const submitBtn = document.createElement("button");
+  submitBtn.type = "submit";
+  submitBtn.className = "pixel-btn pixel-btn-primary pixel-btn-sm";
+  submitBtn.textContent = "Launch Weekly Challenge";
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const chosenStats = [];
+    for (const [statCode, cb] of statCheckboxes.entries()) {
+      if (cb.checked) chosenStats.push(statCode);
+    }
+    if (chosenStats.length === 0) {
+      feedback.className = "inline-feedback is-error";
+      feedback.textContent = "Select at least one Target Stat.";
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Launching...";
+    feedback.className = "inline-feedback";
+    feedback.textContent = "";
+
+    const payload = {
+      title: titleField.control.value.trim(),
+      mode: modeField.control.value,
+      targetStats: chosenStats,
+      targetPoints: Number(targetField.control.value),
+      goldWager:
+        modeField.control.value === "pvp" ? Number(wagerField.control.value || 0) : 0,
+      durationDays: Number(durationField.control.value || 7),
+    };
+    if (presetField.control.value !== "custom") {
+      payload.presetId = presetField.control.value;
+    }
+
+    try {
+      const res = await fetch("/api/challenges", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        feedback.classList.add("is-error");
+        feedback.textContent = data.error || "Could not launch challenge.";
+        return;
+      }
+
+      liveChallengeNotice = `Launched "${data.activeChallenge.title}" (${chosenStats.join("+")})!`;
+      liveChallengeNoticeIsError = false;
+      await refreshLiveGameplay();
+    } catch {
+      feedback.classList.add("is-error");
+      feedback.textContent = "Network error while launching challenge.";
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Launch Weekly Challenge";
+    }
+  });
+
+  form.append(grid, statsGroup, submitBtn, feedback);
+  panel.append(form);
+  return panel;
+}
+
+function buildActionDeck(currentUser, potionStatus) {
+  const deck = document.createElement("div");
+  deck.className = "action-deck-grid";
+
+  // Card 1: Log Real-Life Quest
+  const questCard = document.createElement("article");
+  questCard.className = "party-form-card action-card";
+
+  const qHeading = document.createElement("h3");
+  qHeading.textContent = "Log Real-Life Quest";
+  const qHint = document.createElement("p");
+  qHint.className = "party-form-hint";
+  qHint.style.marginBottom = "4px";
+  qHint.textContent =
+    "Record a completed task, workout, nutrition goal, or study sprint directly to D1.";
+
+  const qForm = document.createElement("form");
+  const qTitleField = createField("quest-title", "Quest Title", {
+    placeholder: "e.g. Upper Push 14 sets or Complete D1 Sync Spec",
+    required: true,
+  });
+
+  const qGrid = document.createElement("div");
+  qGrid.className = "challenge-form-grid";
+  const qPrimaryField = createField("quest-primary-stat", "Primary Stat", {
+    tag: "select",
+    options: CORE_STAT_OPTIONS,
+    value: "INT",
+  });
+  const qSecondaryField = createField("quest-secondary-stat", "Secondary Stat (Optional)", {
+    tag: "select",
+    options: [["", "None"], ...CORE_STAT_OPTIONS],
+    value: "",
+  });
+  qGrid.append(qPrimaryField.group, qSecondaryField.group);
+
+  const qDiffOptions = Object.entries(QUEST_DIFFICULTY_META).map(([k, m]) => [
+    k,
+    m.label,
+  ]);
+  const qDiffField = createField("quest-difficulty", "Difficulty", {
+    tag: "select",
+    options: qDiffOptions,
+    value: "medium",
+  });
+
+  const qNotesField = createField("quest-notes", "Notes (Optional)", {
+    placeholder: "e.g. Hit all working sets cleanly",
+  });
+
+  const previewBox = document.createElement("div");
+  previewBox.className = "quest-reward-preview";
+
+  function updateQuestPreview() {
+    const meta =
+      QUEST_DIFFICULTY_META[qDiffField.control.value] || QUEST_DIFFICULTY_META.medium;
+    const pStat = qPrimaryField.control.value;
+    const sStat = qSecondaryField.control.value;
+    const streakGold =
+      currentUser.streakDays >= 5 ? Math.round(meta.gold * 1.25) : meta.gold;
+    const bonusNote = currentUser.streakDays >= 5 ? " (includes +25% 5d streak!)" : "";
+    let extraNote = "";
+    if (sStat && sStat !== pStat && meta.secondary > 0) {
+      extraNote += ` · +${meta.secondary} ${sStat}`;
+    }
+    if (qDiffField.control.value !== "trivial") {
+      if (pStat === "VIT") extraNote += " · +10 VIT HP heal/day";
+      else if (pStat === "STR" || pStat === "END") extraNote += " · +5 Training HP heal/day";
+    }
+    previewBox.textContent = `Reward: +${meta.xp} XP · +${streakGold} Gold${bonusNote} · +${meta.primary} ${pStat}${extraNote} · up to +${meta.challenge} Challenge pts`;
+  }
+  qPrimaryField.control.addEventListener("change", updateQuestPreview);
+  qSecondaryField.control.addEventListener("change", updateQuestPreview);
+  qDiffField.control.addEventListener("change", updateQuestPreview);
+  updateQuestPreview();
+
+  const qFeedback = document.createElement("p");
+  qFeedback.className = "inline-feedback";
+  if (liveQuestNotice) {
+    qFeedback.classList.add("is-ok");
+    qFeedback.textContent = liveQuestNotice;
+  }
+
+  const qSubmitBtn = document.createElement("button");
+  qSubmitBtn.type = "submit";
+  qSubmitBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  qSubmitBtn.textContent = "Complete Quest";
+
+  qForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pStat = qPrimaryField.control.value;
+    const sStat = qSecondaryField.control.value;
+    if (sStat && sStat === pStat) {
+      qFeedback.className = "inline-feedback is-error";
+      qFeedback.textContent = "Secondary stat must differ from Primary stat.";
+      return;
+    }
+
+    qSubmitBtn.disabled = true;
+    qSubmitBtn.textContent = "Saving...";
+    qFeedback.className = "inline-feedback";
+    qFeedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/quests", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          title: qTitleField.control.value.trim(),
+          primaryStat: pStat,
+          secondaryStat: sStat || null,
+          difficulty: qDiffField.control.value,
+          notes: qNotesField.control.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        qFeedback.classList.add("is-error");
+        qFeedback.textContent = data.error || "Could not log quest.";
+        return;
+      }
+
+      const pr = data.progression;
+      const parts = [
+        `+${pr.xpAwarded} XP`,
+        `+${pr.goldAwarded} Gold`,
+        `+${pr.primaryStatGain} ${pr.primaryStat}`,
+      ];
+      if (pr.challengePoints > 0) parts.push(`+${pr.challengePoints} Challenge pts`);
+      if (pr.hpRecovered > 0) parts.push(`+${pr.hpRecovered} HP healed`);
+      if (pr.levelsGained > 0) parts.push(`LEVEL UP -> LVL ${pr.level}!`);
+      liveQuestNotice = `Logged "${data.activity.title}": ${parts.join(" · ")}`;
+      await refreshLiveGameplay();
+    } catch {
+      qFeedback.classList.add("is-error");
+      qFeedback.textContent = "Network error while saving quest.";
+    } finally {
+      qSubmitBtn.disabled = false;
+      qSubmitBtn.textContent = "Complete Quest";
+    }
+  });
+
+  qForm.append(
+    qTitleField.group,
+    qGrid,
+    qDiffField.group,
+    qNotesField.group,
+    previewBox,
+    qSubmitBtn,
+    qFeedback,
+  );
+  questCard.append(qHeading, qHint, qForm);
+
+  // Card 2: Hardcore HP Accountability & Potion
+  const hpCard = document.createElement("article");
+  hpCard.className = "party-form-card action-card";
+
+  const hpHeading = document.createElement("h3");
+  hpHeading.textContent = "Hardcore HP & Healing Potion";
+  const hpHint = document.createElement("p");
+  hpHint.className = "party-form-hint";
+  hpHint.style.marginBottom = "4px";
+  hpHint.textContent =
+    "Missed commitments cost real HP; 0 HP triggers the -30% Gold Fallen Penalty (levels & gear are always safe).";
+
+  const hpStatusBox = document.createElement("div");
+  hpStatusBox.className = "hp-status-box";
+  const statusLine1 = document.createElement("div");
+  statusLine1.className = "hp-status-line";
+  const hpStrong = document.createElement("strong");
+  hpStrong.style.color = "var(--gold-bright)";
+  hpStrong.textContent = `HP: ${currentUser.hp} / ${currentUser.maxHp} · Gold: ${currentUser.gold}g`;
+  const streakSpan = document.createElement("span");
+  streakSpan.textContent = `Streak: ${currentUser.streakDays}d`;
+  statusLine1.append(hpStrong, streakSpan);
+
+  const statusLine2 = document.createElement("div");
+  statusLine2.textContent = potionStatus?.canDrink
+    ? "Potion Ready: Spend 100 Gold to restore +30 HP (48h cooldown)."
+    : `Potion: ${potionStatus?.reason || "Unavailable"}`;
+
+  const statusLine3 = document.createElement("div");
+  statusLine3.style.color = "var(--ink-ash)";
+  statusLine3.textContent =
+    "Daily missed cap: -45 HP/day · Planned rest cap: 2 per 7 days · Falling to 0 HP revives at 50 HP.";
+
+  hpStatusBox.append(statusLine1, statusLine2, statusLine3);
+
+  const hpFeedback = document.createElement("p");
+  hpFeedback.className = "inline-feedback";
+  if (liveHpNotice) {
+    hpFeedback.classList.add(liveHpNoticeIsError ? "is-error" : "is-ok");
+    hpFeedback.textContent = liveHpNotice;
+  }
+
+  const hpButtons = document.createElement("div");
+  hpButtons.className = "hp-action-grid";
+
+  const potionDeckBtn = document.createElement("button");
+  potionDeckBtn.type = "button";
+  potionDeckBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  potionDeckBtn.textContent = "Drink Potion (100g → +30 HP)";
+  potionDeckBtn.disabled = !potionStatus?.canDrink;
+  potionDeckBtn.addEventListener("click", () => {
+    triggerPotionDrink((msg, isErr) => {
+      hpFeedback.className = `inline-feedback ${isErr ? "is-error" : "is-ok"}`;
+      hpFeedback.textContent = msg;
+    }, potionDeckBtn);
+  });
+
+  async function submitHpEvent(eventType, btnEl, defaultText) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Applying...";
+    hpFeedback.className = "inline-feedback";
+    hpFeedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/hp/event", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ eventType, count: 1 }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        hpFeedback.classList.add("is-error");
+        hpFeedback.textContent = data.error || "Could not record HP event.";
+        return;
+      }
+
+      if (data.fallen) {
+        let fallbackMsg = `0 HP FALLEN! Lost ${data.goldLost} Gold (-30%), streak reset, revived at ${data.hpAfter} HP.`;
+        if (data.challengeSetback) {
+          fallbackMsg +=
+            data.challengeSetback.mode === "coop"
+              ? ` Co-op setback: -${data.challengeSetback.points} pts.`
+              : ` PvP rival gained +${data.challengeSetback.points} bonus pts!`;
+        }
+        liveHpNotice = fallbackMsg;
+        liveHpNoticeIsError = true;
+      } else if (eventType === "rest_grace") {
+        liveHpNotice = `Planned Rest Day logged for ${data.eventDate} (0 HP penalty).`;
+        liveHpNoticeIsError = false;
+      } else {
+        liveHpNotice = `Recorded ${HP_REASON_LABELS[eventType] || eventType}: ${data.deltaHp} HP (now ${data.hpAfter} HP).`;
+        liveHpNoticeIsError = true;
+      }
+      await refreshLiveGameplay();
+    } catch {
+      hpFeedback.classList.add("is-error");
+      hpFeedback.textContent = "Network error while recording HP event.";
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = defaultText;
+    }
+  }
+
+  let confirmMissed = false;
+  let missedTimer = null;
+  const missedBtn = document.createElement("button");
+  missedBtn.type = "button";
+  missedBtn.className = "pixel-btn pixel-btn-primary pixel-btn-sm";
+  missedBtn.textContent = "Missed Daily (−15 HP)";
+  missedBtn.addEventListener("click", () => {
+    if (!confirmMissed) {
+      confirmMissed = true;
+      missedBtn.textContent = "Confirm −15 HP?";
+      missedTimer = window.setTimeout(() => {
+        confirmMissed = false;
+        missedBtn.textContent = "Missed Daily (−15 HP)";
+      }, 3500);
+      return;
+    }
+    if (missedTimer) window.clearTimeout(missedTimer);
+    confirmMissed = false;
+    submitHpEvent("missed_daily", missedBtn, "Missed Daily (−15 HP)");
+  });
+
+  let confirmGhost = false;
+  let ghostTimer = null;
+  const ghostBtn = document.createElement("button");
+  ghostBtn.type = "button";
+  ghostBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
+  ghostBtn.textContent = "Ghost Day (−10 HP)";
+  ghostBtn.addEventListener("click", () => {
+    if (!confirmGhost) {
+      confirmGhost = true;
+      ghostBtn.textContent = "Confirm −10 HP?";
+      ghostTimer = window.setTimeout(() => {
+        confirmGhost = false;
+        ghostBtn.textContent = "Ghost Day (−10 HP)";
+      }, 3500);
+      return;
+    }
+    if (ghostTimer) window.clearTimeout(ghostTimer);
+    confirmGhost = false;
+    submitHpEvent("ghost_day", ghostBtn, "Ghost Day (−10 HP)");
+  });
+
+  const restBtn = document.createElement("button");
+  restBtn.type = "button";
+  restBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
+  restBtn.textContent = "Planned Rest (0 HP)";
+  restBtn.addEventListener("click", () =>
+    submitHpEvent("rest_grace", restBtn, "Planned Rest (0 HP)"),
+  );
+
+  hpButtons.append(potionDeckBtn, missedBtn, ghostBtn, restBtn);
+  hpCard.append(hpHeading, hpHint, hpStatusBox, hpButtons, hpFeedback);
+
+  deck.append(questCard, hpCard);
+  return deck;
+}
+
+function buildLiveFeeds(questsData, challengeData) {
+  const fragment = document.createDocumentFragment();
+  const split = document.createElement("div");
+  split.className = "feed-split-grid";
+
+  // Recent Party Quests
+  const questFeedPanel = document.createElement("div");
+  questFeedPanel.className = "sync-feed";
+  const questTitle = document.createElement("h3");
+  questTitle.className = "sync-feed-title";
+  questTitle.textContent = "Recent Party Quests";
+  const questUl = document.createElement("ul");
+  questUl.className = "sync-feed-list";
+
+  const activities = Array.isArray(questsData?.activities)
+    ? questsData.activities
+    : [];
+  if (activities.length === 0) {
+    const emptyLi = document.createElement("li");
+    emptyLi.className = "sync-feed-item";
+    emptyLi.textContent =
+      "No quests logged yet. Complete your first real-life quest above!";
+    questUl.append(emptyLi);
+  } else {
+    for (const act of activities.slice(0, 10)) {
+      const li = document.createElement("li");
+      li.className = "sync-feed-item";
+
+      const left = document.createElement("span");
+      const tag = document.createElement("span");
+      tag.className = "sync-feed-tag";
+      tag.textContent = `[${String(act.source || "manual").toUpperCase()}]`;
+      const statStr = act.secondaryStat
+        ? `${act.primaryStat}+${act.secondaryStat}`
+        : act.primaryStat;
+      left.append(
+        tag,
+        ` ${act.displayName}: ${act.title} (${statStr})`,
+      );
+
+      const right = document.createElement("span");
+      right.className = "feed-delta-pos";
+      const ptsPart =
+        act.challengePoints > 0 ? ` · +${act.challengePoints} pts` : "";
+      right.textContent = `+${act.xpAwarded} XP · +${act.goldAwarded}g${ptsPart} · ${act.occurredOn}`;
+
+      li.append(left, right);
+      questUl.append(li);
+    }
+  }
+  questFeedPanel.append(questTitle, questUl);
+
+  // Hardcore HP Ledger
+  const hpFeedPanel = document.createElement("div");
+  hpFeedPanel.className = "sync-feed";
+  const hpTitle = document.createElement("h3");
+  hpTitle.className = "sync-feed-title";
+  hpTitle.textContent = "Hardcore HP Ledger";
+  const hpUl = document.createElement("ul");
+  hpUl.className = "sync-feed-list";
+
+  const ledger = Array.isArray(questsData?.hpLedger) ? questsData.hpLedger : [];
+  if (ledger.length === 0) {
+    const emptyLi = document.createElement("li");
+    emptyLi.className = "sync-feed-item";
+    emptyLi.textContent =
+      "Clean record — no HP damage, potions, or rest days logged yet.";
+    hpUl.append(emptyLi);
+  } else {
+    for (const entry of ledger.slice(0, 10)) {
+      const li = document.createElement("li");
+      li.className = "sync-feed-item";
+
+      const left = document.createElement("span");
+      const tag = document.createElement("span");
+      tag.className = "sync-feed-tag";
+      const label = HP_REASON_LABELS[entry.reason] || entry.reason.toUpperCase();
+      tag.textContent = `[${label}]`;
+      const goldNote =
+        entry.goldLost > 0
+          ? entry.reason === "potion"
+            ? ` · -${entry.goldLost}g spent`
+            : ` · -${entry.goldLost}g forfeited`
+          : "";
+      left.append(tag, ` ${entry.displayName}${goldNote} · ${entry.eventDate}`);
+
+      const right = document.createElement("span");
+      right.className =
+        entry.deltaHp > 0
+          ? "feed-delta-pos"
+          : entry.deltaHp < 0
+            ? "feed-delta-neg"
+            : "";
+      const signedDelta =
+        entry.deltaHp > 0 ? `+${entry.deltaHp}` : String(entry.deltaHp);
+      right.textContent = `${signedDelta} HP → ${entry.hpAfter} HP`;
+
+      li.append(left, right);
+      hpUl.append(li);
+    }
+  }
+  hpFeedPanel.append(hpTitle, hpUl);
+
+  split.append(questFeedPanel, hpFeedPanel);
+  fragment.append(split);
+
+  const recentChallenges = Array.isArray(challengeData?.recentChallenges)
+    ? challengeData.recentChallenges
+    : [];
+  if (recentChallenges.length > 0) {
+    const pastPanel = document.createElement("div");
+    pastPanel.className = "sync-feed past-challenges-box";
+    const pastTitle = document.createElement("h3");
+    pastTitle.className = "sync-feed-title";
+    pastTitle.textContent = "Past Weekly Challenges";
+    const pastUl = document.createElement("ul");
+    pastUl.className = "sync-feed-list";
+
+    for (const past of recentChallenges) {
+      const li = document.createElement("li");
+      li.className = "sync-feed-item";
+      const left = document.createElement("span");
+      const tag = document.createElement("span");
+      tag.className = "sync-feed-tag";
+      tag.textContent = `[${String(past.status).toUpperCase()}]`;
+      const winnerPart = past.winnerName ? ` · Winner: ${past.winnerName}` : "";
+      left.append(
+        tag,
+        ` ${past.title} (${(past.targetStats || []).join("+")})${winnerPart}`,
+      );
+      const right = document.createElement("span");
+      right.textContent = `${past.weekStart} → ${past.weekEnd}`;
+      li.append(left, right);
+      pastUl.append(li);
+    }
+    pastPanel.append(pastTitle, pastUl);
+    fragment.append(pastPanel);
+  }
+
+  return fragment;
+}
+
+function buildActivePartyView(data, currentUser, questsData, challengeData) {
   const fragment = document.createDocumentFragment();
   const { party, members } = data;
 
@@ -887,15 +1879,24 @@ function buildActivePartyView(data, currentUser) {
     fragment.append(buildProfileEditorPanel(currentUser));
   }
 
+  fragment.append(buildWeeklyChallengePanel(challengeData));
+
   const partyGrid = document.createElement("div");
   partyGrid.className = "party-grid";
   members.forEach((member, idx) => {
-    partyGrid.append(buildMemberCard(member, idx));
+    partyGrid.append(
+      buildMemberCard(member, idx, questsData?.potionStatus || null),
+    );
   });
   if (members.length === 1) {
     partyGrid.append(buildWaitingSlotCard(party));
   }
   fragment.append(partyGrid);
+
+  fragment.append(
+    buildActionDeck(currentUser, questsData?.potionStatus || null),
+  );
+  fragment.append(buildLiveFeeds(questsData, challengeData));
 
   return fragment;
 }
@@ -924,25 +1925,37 @@ async function loadPartyState(currentUser) {
   }
   if (partySectionNoteEl) {
     partySectionNoteEl.textContent =
-      "Live Cloudflare D1 character sheets · Quests, HP & BYOK connectors ship in v0.1.5–v0.3";
+      "Live Cloudflare D1 character sheets, quests, Hardcore HP & weekly challenges";
   }
 
   try {
-    const res = await fetch("/api/party", {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+    const [partyRes, questsRes, challengeRes] = await Promise.all([
+      fetch("/api/party", { headers: { Accept: "application/json" }, cache: "no-store" }),
+      fetch("/api/quests", { headers: { Accept: "application/json" }, cache: "no-store" }),
+      fetch("/api/challenges/active", { headers: { Accept: "application/json" }, cache: "no-store" }),
+    ]);
+
+    if (!partyRes.ok) {
+      throw new Error(`HTTP ${partyRes.status}`);
     }
-    const data = await res.json();
+
+    const partyData = await partyRes.json();
+    const questsData = questsRes.ok ? await questsRes.json() : { activities: [], hpLedger: [], potionStatus: null };
+    const challengeData = challengeRes.ok ? await challengeRes.json() : { activeChallenge: null, recentChallenges: [], presets: [] };
+
     partyLiveRoot.replaceChildren();
 
-    if (!data.party) {
+    if (!partyData.party) {
       partyLiveRoot.append(buildPartySetupView(currentUser));
+      partyLiveRoot.append(
+        buildActionDeck(currentUser, questsData?.potionStatus || null),
+      );
+      partyLiveRoot.append(buildLiveFeeds(questsData, challengeData));
     } else {
       clearPendingInvite();
-      partyLiveRoot.append(buildActivePartyView(data, currentUser));
+      partyLiveRoot.append(
+        buildActivePartyView(partyData, currentUser, questsData, challengeData),
+      );
     }
   } catch {
     partyLiveRoot.replaceChildren();
@@ -1083,8 +2096,8 @@ function buildAiVaultCard(conn, reloadFn) {
     value: conn.config.preset || "google_ai_studio",
   });
   const modelField = createField("vault-ai-model", "Model ID", {
-    value: conn.config.model || "gemini-2.5-flash",
-    placeholder: "gemini-2.5-flash",
+    value: conn.config.model || "gemini-3.5-flash-lite",
+    placeholder: "gemini-3.5-flash-lite",
     required: true,
   });
   const baseUrlField = createField(
@@ -1663,6 +2676,65 @@ async function loadVaultState(currentUser, bannerNotice = "") {
   }
 }
 
+function renderAuthNavUser(user) {
+  if (!authNavSlot) return;
+  authNavSlot.replaceChildren();
+
+  const pill = document.createElement("div");
+  pill.className = "auth-user-pill";
+
+  if (
+    typeof user.avatarUrl === "string" &&
+    user.avatarUrl.startsWith("https://")
+  ) {
+    const avatar = document.createElement("img");
+    avatar.src = user.avatarUrl;
+    avatar.alt = "";
+    avatar.className = "auth-avatar";
+    avatar.referrerPolicy = "no-referrer";
+    pill.append(avatar);
+  }
+
+  const nameSpan = document.createElement("span");
+  nameSpan.className = "auth-user-name";
+  nameSpan.textContent = `${user.displayName} · LVL ${user.level}`;
+  pill.append(nameSpan);
+
+  const signOutBtn = document.createElement("button");
+  signOutBtn.type = "button";
+  signOutBtn.className = "pixel-btn pixel-btn-sm pixel-btn-ghost";
+  signOutBtn.textContent = "Sign Out";
+  signOutBtn.addEventListener("click", () => handleSignOut(signOutBtn));
+
+  authNavSlot.append(pill, signOutBtn);
+}
+
+async function refreshLiveGameplay() {
+  try {
+    const response = await fetch("/api/auth/me", {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const data = await response.json();
+    if (data.authenticated && data.user) {
+      currentSignedInUser = data.user;
+      renderAuthNavUser(data.user);
+      renderSignedInBanner(data.user);
+      await loadPartyState(data.user);
+      return;
+    }
+  } catch {
+    if (currentSignedInUser) {
+      await loadPartyState(currentSignedInUser);
+      return;
+    }
+  }
+  await loadAuthState();
+}
+
 async function handleSignOut(button) {
   button.disabled = true;
   button.textContent = "Signing out...";
@@ -1675,6 +2747,12 @@ async function handleSignOut(button) {
   } finally {
     activeAuthError = null;
     profileEditorOpen = false;
+    currentSignedInUser = null;
+    liveQuestNotice = "";
+    liveHpNotice = "";
+    liveHpNoticeIsError = false;
+    liveChallengeNotice = "";
+    liveChallengeNoticeIsError = false;
     await loadAuthState();
   }
 }
@@ -1695,39 +2773,15 @@ async function loadAuthState() {
     authNavSlot.replaceChildren();
 
     if (data.authenticated && data.user) {
-      const pill = document.createElement("div");
-      pill.className = "auth-user-pill";
-
-      if (
-        typeof data.user.avatarUrl === "string" &&
-        data.user.avatarUrl.startsWith("https://")
-      ) {
-        const avatar = document.createElement("img");
-        avatar.src = data.user.avatarUrl;
-        avatar.alt = "";
-        avatar.className = "auth-avatar";
-        avatar.referrerPolicy = "no-referrer";
-        pill.append(avatar);
-      }
-
-      const nameSpan = document.createElement("span");
-      nameSpan.className = "auth-user-name";
-      nameSpan.textContent = `${data.user.displayName} · LVL ${data.user.level}`;
-      pill.append(nameSpan);
-
-      const signOutBtn = document.createElement("button");
-      signOutBtn.type = "button";
-      signOutBtn.className = "pixel-btn pixel-btn-sm pixel-btn-ghost";
-      signOutBtn.textContent = "Sign Out";
-      signOutBtn.addEventListener("click", () => handleSignOut(signOutBtn));
-
-      authNavSlot.append(pill, signOutBtn);
+      currentSignedInUser = data.user;
+      renderAuthNavUser(data.user);
       renderSignedInBanner(data.user);
       await loadPartyState(data.user);
       await loadVaultState(data.user);
       return;
     }
 
+    currentSignedInUser = null;
     if (!activeAuthError && accountBanner) {
       accountBanner.hidden = true;
       accountBanner.replaceChildren();
@@ -1780,7 +2834,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.5"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.1.6"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {

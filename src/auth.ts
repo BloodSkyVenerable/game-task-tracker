@@ -48,6 +48,7 @@ export interface AuthenticatedUser {
     dis: number;
   };
   createdAt: string;
+  lastPotionAt: string | null;
   sessionExpiresAt: string;
   driveConnected: boolean;
 }
@@ -74,6 +75,7 @@ interface SessionUserRow {
   stat_wis: number;
   stat_dis: number;
   created_at: string;
+  last_potion_at: string | null;
   session_expires_at: string;
   drive_connected: number;
 }
@@ -233,7 +235,7 @@ export async function getAuthenticatedUser(
       u.id, u.email, u.display_name, u.avatar_url, u.party_id, p.name AS party_name,
       u.timezone, u.class_title, u.level, u.xp, u.gold, u.hp, u.max_hp, u.streak_days,
       u.stat_str, u.stat_end, u.stat_vit, u.stat_int, u.stat_wis, u.stat_dis,
-      u.created_at, s.expires_at AS session_expires_at,
+      u.created_at, u.last_potion_at, s.expires_at AS session_expires_at,
       EXISTS(
         SELECT 1 FROM user_connections uc
         WHERE uc.user_id = u.id AND uc.provider = 'google_drive' AND uc.status = 'active' AND uc.encrypted_secrets != ''
@@ -275,6 +277,7 @@ export async function getAuthenticatedUser(
       dis: row.stat_dis,
     },
     createdAt: row.created_at,
+    lastPotionAt: row.last_potion_at ?? null,
     sessionExpiresAt: row.session_expires_at,
     driveConnected: Boolean(row.drive_connected),
   };

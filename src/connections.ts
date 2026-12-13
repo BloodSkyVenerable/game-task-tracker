@@ -184,7 +184,7 @@ function sanitizeConfigForClient(
 
   if (provider === "ai_provider") {
     if (typeof clean.preset !== "string") clean.preset = "google_ai_studio";
-    if (typeof clean.model !== "string") clean.model = "gemini-2.5-flash";
+    if (typeof clean.model !== "string") clean.model = "gemini-3.5-flash-lite";
     if (typeof clean.baseUrl !== "string") clean.baseUrl = "";
   } else if (provider === "hevy") {
     if (clean.weightUnit !== "lb") clean.weightUnit = "kg";
@@ -360,7 +360,7 @@ export async function handleSaveConnection(
     }
 
     const defaultModel =
-      rawPreset === "google_ai_studio" ? "gemini-2.5-flash" : "";
+      rawPreset === "google_ai_studio" ? "gemini-3.5-flash-lite" : "";
     const model =
       typeof body.model === "string" && body.model.trim()
         ? body.model.trim()

@@ -1,5 +1,8 @@
 import { AuthEnv, getAuthenticatedUser } from "./auth";
 import { ensureDatabaseSchema } from "./db";
+import { xpNeededForLevel } from "./rpg";
+
+export { xpNeededForLevel };
 
 export const MAX_PARTY_MEMBERS = 4;
 
@@ -40,6 +43,7 @@ export interface PartyMember {
   hp: number;
   maxHp: number;
   streakDays: number;
+  lastPotionAt: string | null;
   stats: {
     str: number;
     end: number;
@@ -79,6 +83,7 @@ interface PartyMemberRow {
   hp: number;
   max_hp: number;
   streak_days: number;
+  last_potion_at: string | null;
   stat_str: number;
   stat_end: number;
   stat_vit: number;
@@ -86,12 +91,6 @@ interface PartyMemberRow {
   stat_wis: number;
   stat_dis: number;
   created_at: string;
-}
-
-export function xpNeededForLevel(level: number): number {
-  const safeLevel = Math.max(1, Math.floor(level));
-  const offset = safeLevel - 1;
-  return 250 + 100 * offset + 25 * offset * offset;
 }
 
 export function generateInviteCode(): string {
@@ -163,7 +162,7 @@ async function loadPartyPayload(
     .prepare(
       `SELECT
         id, display_name, avatar_url, class_title, timezone,
-        level, xp, gold, hp, max_hp, streak_days,
+        level, xp, gold, hp, max_hp, streak_days, last_potion_at,
         stat_str, stat_end, stat_vit, stat_int, stat_wis, stat_dis,
         created_at
       FROM users
@@ -186,6 +185,7 @@ async function loadPartyPayload(
     hp: row.hp,
     maxHp: row.max_hp,
     streakDays: row.streak_days,
+    lastPotionAt: row.last_potion_at ?? null,
     stats: {
       str: row.stat_str,
       end: row.stat_end,

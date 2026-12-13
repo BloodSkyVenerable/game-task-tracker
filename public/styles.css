@@ -1208,6 +1208,211 @@ select.pixel-input {
   margin-top: 4px;
 }
 
+/* Weekly Challenge Arena, Action Deck & Live Party Feeds */
+.challenge-panel {
+  background-color: var(--bg-timber);
+  border: 2px solid var(--border-timber);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  box-shadow: var(--shadow-bevel);
+  margin-bottom: 18px;
+}
+
+.challenge-panel .field-label {
+  color: var(--ink-ash);
+}
+
+.challenge-panel .pixel-input {
+  background-color: var(--bg-timber-deep);
+  color: var(--ink-cream);
+  border-color: var(--border-timber);
+}
+
+.challenge-panel .inline-feedback.is-error {
+  color: #e47164;
+}
+
+.challenge-panel .inline-feedback.is-ok {
+  color: var(--emerald-bright);
+}
+
+.challenge-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.challenge-badge {
+  font-family: var(--font-pixel);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-timber);
+}
+
+.challenge-badge.is-coop {
+  background-color: rgba(46, 125, 82, 0.25);
+  border-color: var(--emerald-bright);
+  color: #8ee0b0;
+}
+
+.challenge-badge.is-pvp {
+  background-color: rgba(184, 58, 45, 0.28);
+  border-color: #e47164;
+  color: #ffb8b0;
+}
+
+.stat-chip {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--gold-bright);
+  background-color: var(--bg-timber-deep);
+  border: 1px solid var(--gold-dark);
+  border-radius: 3px;
+  padding: 2px 7px;
+}
+
+.pvp-track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.pvp-track-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pvp-track-labels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink-cream);
+}
+
+.challenge-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.stat-check-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stat-check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-cream);
+  background-color: var(--bg-timber-deep);
+  border: 1px solid var(--border-timber);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.stat-check-pill input {
+  accent-color: var(--gold-bright);
+  cursor: pointer;
+}
+
+.member-potion-row {
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px dashed var(--border-parchment);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.action-deck-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.action-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quest-reward-preview {
+  background-color: var(--bg-parchment-dim);
+  border: 1px solid var(--border-parchment);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink-espresso);
+}
+
+.hp-status-box {
+  background-color: var(--bg-timber);
+  color: var(--ink-cream);
+  border: 2px solid var(--ink-espresso);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hp-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.hp-action-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.feed-split-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.feed-delta-pos {
+  color: var(--emerald-bright);
+  font-weight: 700;
+}
+
+.feed-delta-neg {
+  color: #e47164;
+  font-weight: 700;
+}
+
+.past-challenges-box {
+  margin-top: 0;
+}
+
 /* Responsive Breakpoints */
 @media (min-width: 780px) {
   .page-shell {
@@ -1222,7 +1427,9 @@ select.pixel-input {
 
   .party-grid,
   .party-setup-grid,
-  .vault-grid {
+  .vault-grid,
+  .action-deck-grid,
+  .feed-split-grid {
     grid-template-columns: 1fr 1fr;
   }
 }
