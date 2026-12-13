@@ -1,4 +1,9 @@
 import {
+  handleAiDailyRecap,
+  handleAiEvaluateQuest,
+  handleTestAiJudge,
+} from "./ai-judge";
+import {
   getAuthStatusSummary,
   handleAuthLogout,
   handleAuthMe,
@@ -65,6 +70,7 @@ export interface Env {
   GOOGLE_DRIVE_API_BASE?: string;
   GOOGLE_OAUTH_TOKEN_URL?: string;
   HEVY_API_BASE?: string;
+  AI_TEST_BASE_URL?: string;
 }
 
 interface RequestWithCf extends Request {
@@ -238,6 +244,18 @@ export default {
       return handleManualHealthLog(request, env);
     }
 
+    if (url.pathname === "/api/ai/test" && request.method === "POST") {
+      return handleTestAiJudge(request, env);
+    }
+
+    if (url.pathname === "/api/ai/evaluate-quest" && request.method === "POST") {
+      return handleAiEvaluateQuest(request, env);
+    }
+
+    if (url.pathname === "/api/ai/daily-recap" && request.method === "POST") {
+      return handleAiDailyRecap(request, env);
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
       const database = await checkDatabaseStatus(env.DB);
@@ -245,7 +263,7 @@ export default {
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.3.1",
+        version: "0.3.2",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {
@@ -268,7 +286,8 @@ export default {
           googleDocsSheets: "live (Docs word milestones & Sheets CSV)",
           hevyTraining: "live (Hevy Pro API + Free Hevy/Strong CSV)",
           nutritionBridge: "live (iOS/Android Health Webhook + Daily Log)",
-          aiJudge: "planned (BYOK Gemini / OpenAI / Ollama)",
+          aiJudge:
+            "live (BYOK Gemini / OpenAI / Anthropic / OpenRouter / Groq / Ollama)",
         },
       });
     }

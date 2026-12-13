@@ -139,12 +139,14 @@ let activeAuthError = null;
 let profileEditorOpen = false;
 let currentSignedInUser = null;
 let liveQuestNotice = "";
+let liveQuestNoticeIsError = false;
 let liveHpNotice = "";
 let liveHpNoticeIsError = false;
 let liveChallengeNotice = "";
 let liveChallengeNoticeIsError = false;
 let liveSyncNotice = "";
 let liveSyncNoticeIsError = false;
+let liveAiChronicle = null;
 
 async function triggerNotionSync(buttonEl, defaultLabel, setInlineFeedback) {
   if (buttonEl) {
@@ -1842,14 +1844,107 @@ function buildActionDeck(currentUser, potionStatus) {
   const qFeedback = document.createElement("p");
   qFeedback.className = "inline-feedback";
   if (liveQuestNotice) {
-    qFeedback.classList.add("is-ok");
+    qFeedback.classList.add(liveQuestNoticeIsError ? "is-error" : "is-ok");
     qFeedback.textContent = liveQuestNotice;
   }
+
+  const qActions = document.createElement("div");
+  qActions.className = "vault-actions";
 
   const qSubmitBtn = document.createElement("button");
   qSubmitBtn.type = "submit";
   qSubmitBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
   qSubmitBtn.textContent = "Complete Quest";
+
+  const aiJudgeBtn = document.createElement("button");
+  aiJudgeBtn.type = "button";
+  aiJudgeBtn.className = "pixel-btn pixel-btn-primary pixel-btn-sm";
+  aiJudgeBtn.textContent = "Judge & Log with AI";
+
+  qActions.append(qSubmitBtn, aiJudgeBtn);
+
+  aiJudgeBtn.addEventListener("click", async () => {
+    const titleVal = qTitleField.control.value.trim();
+    if (titleVal.length < 2) {
+      qFeedback.className = "inline-feedback is-error";
+      qFeedback.textContent =
+        "Enter a quest title (min 2 characters) for AI Judge evaluation.";
+      return;
+    }
+
+    aiJudgeBtn.disabled = true;
+    qSubmitBtn.disabled = true;
+    aiJudgeBtn.textContent = "Judging with AI...";
+    qFeedback.className = "inline-feedback";
+    qFeedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/ai/evaluate-quest", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          title: titleVal,
+          details: qNotesField.control.value.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        qFeedback.className = "inline-feedback is-error";
+        qFeedback.textContent =
+          data.error || `AI Quest Judge failed (HTTP ${res.status}).`;
+        return;
+      }
+
+      if (!data.accepted) {
+        const reason =
+          data.verdict?.reasoning ||
+          "AI Judge rejected this entry (insufficient effort or spam).";
+        qFeedback.className = "inline-feedback is-error";
+        qFeedback.textContent = `Rejected: ${reason}`;
+        liveQuestNotice = "";
+        liveQuestNoticeIsError = false;
+        return;
+      }
+
+      const v = data.verdict || {};
+      const pr = data.progression || {};
+      const parts = [
+        `[${String(v.difficulty || "easy").toUpperCase()}]`,
+        `+${pr.xpAwarded ?? 0} XP`,
+        `+${pr.goldAwarded ?? 0} Gold`,
+        `+${pr.primaryStatGain ?? 0} ${pr.primaryStat || v.primaryStat}`,
+      ];
+      if (pr.secondaryStat && pr.secondaryStatGain > 0) {
+        parts.push(`+${pr.secondaryStatGain} ${pr.secondaryStat}`);
+      }
+      if (pr.challengePoints > 0) {
+        parts.push(`+${pr.challengePoints} Challenge pts`);
+      }
+      if (pr.hpRecovered > 0) {
+        parts.push(`+${pr.hpRecovered} HP healed`);
+      }
+      if (data.capped) {
+        parts.push("daily 300 AI XP cap");
+      }
+      if (pr.levelsGained > 0) {
+        parts.push(`LEVEL UP -> LVL ${pr.level}!`);
+      }
+      const flavorNote = v.rpgFlavor ? ` — "${v.rpgFlavor}"` : "";
+      liveQuestNotice = `AI Judge (${data.model || "BYOK"}): ${parts.join(" · ")} (${v.reasoning || "Approved"})${flavorNote}`;
+      liveQuestNoticeIsError = false;
+      await refreshLiveGameplay();
+    } catch {
+      qFeedback.className = "inline-feedback is-error";
+      qFeedback.textContent = "Network error while contacting AI Quest Judge.";
+    } finally {
+      aiJudgeBtn.disabled = false;
+      qSubmitBtn.disabled = false;
+      aiJudgeBtn.textContent = "Judge & Log with AI";
+    }
+  });
 
   qForm.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1862,6 +1957,7 @@ function buildActionDeck(currentUser, potionStatus) {
     }
 
     qSubmitBtn.disabled = true;
+    aiJudgeBtn.disabled = true;
     qSubmitBtn.textContent = "Saving...";
     qFeedback.className = "inline-feedback";
     qFeedback.textContent = "";
@@ -1883,7 +1979,7 @@ function buildActionDeck(currentUser, potionStatus) {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        qFeedback.classList.add("is-error");
+        qFeedback.className = "inline-feedback is-error";
         qFeedback.textContent = data.error || "Could not log quest.";
         return;
       }
@@ -1898,12 +1994,14 @@ function buildActionDeck(currentUser, potionStatus) {
       if (pr.hpRecovered > 0) parts.push(`+${pr.hpRecovered} HP healed`);
       if (pr.levelsGained > 0) parts.push(`LEVEL UP -> LVL ${pr.level}!`);
       liveQuestNotice = `Logged "${data.activity.title}": ${parts.join(" · ")}`;
+      liveQuestNoticeIsError = false;
       await refreshLiveGameplay();
     } catch {
       qFeedback.classList.add("is-error");
       qFeedback.textContent = "Network error while saving quest.";
     } finally {
       qSubmitBtn.disabled = false;
+      aiJudgeBtn.disabled = false;
       qSubmitBtn.textContent = "Complete Quest";
     }
   });
@@ -1914,7 +2012,7 @@ function buildActionDeck(currentUser, potionStatus) {
     qDiffField.group,
     qNotesField.group,
     previewBox,
-    qSubmitBtn,
+    qActions,
     qFeedback,
   );
   questCard.append(qHeading, qHint, qForm);
@@ -2128,7 +2226,8 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
                   : rawSource === "health_webhook"
                     ? "HEALTH"
                     : rawSource.toUpperCase();
-      tag.textContent = `[${sourceLabel}]`;
+      const aiTag = act.scoringMode === "ai_evaluated" ? " [AI]" : "";
+      tag.textContent = `[${sourceLabel}]${aiTag}`;
       const statStr = act.secondaryStat
         ? `${act.primaryStat}+${act.secondaryStat}`
         : act.primaryStat;
@@ -2136,6 +2235,9 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
         tag,
         ` ${act.displayName}: ${act.title} (${statStr})`,
       );
+      if (act.notes) {
+        li.title = act.notes;
+      }
 
       const right = document.createElement("span");
       right.className = "feed-delta-pos";
@@ -2261,7 +2363,9 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
               ? "hevy"
               : s.provider === "health_webhook"
                 ? "health_webhook"
-                : "notion";
+                : s.provider === "ai_judge"
+                  ? "ai_judge"
+                  : "notion";
 
       const left = document.createElement("span");
       const provTag = document.createElement("span");
@@ -2275,7 +2379,9 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
               ? "[HEVY] "
               : provider === "health_webhook"
                 ? "[HEALTH] "
-                : "[NOTION] ";
+                : provider === "ai_judge"
+                  ? "[AI JUDGE] "
+                  : "[NOTION] ";
 
       const trigTag = document.createElement("span");
       trigTag.className = "sync-feed-tag";
@@ -2319,6 +2425,8 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
           if (s.hpRecovered > 0) {
             detail += ` · +${s.hpRecovered} HP`;
           }
+        } else if (provider === "ai_judge") {
+          detail = ` · ${s.action || "eval"} · ${s.model || "BYOK"}${s.xpAwarded ? ` · +${s.xpAwarded} XP` : ""}${s.goldAwarded ? ` · +${s.goldAwarded}g` : ""}`;
         } else {
           detail = ` · ${run.eventsIngested ?? 0} quest(s) · +${s.totalXpAwarded ?? 0} XP · +${s.totalGoldAwarded ?? 0}g`;
           if (s.hpDamageDealt > 0) {
@@ -2621,6 +2729,127 @@ function buildDriveDocsPanel(driveDocsData) {
   return panel;
 }
 
+function buildAiChroniclePanel() {
+  const panel = document.createElement("section");
+  panel.className = "grimoire-panel";
+
+  const headRow = document.createElement("div");
+  headRow.className = "grimoire-chapter-head";
+  headRow.style.marginBottom = "8px";
+
+  const title = document.createElement("h3");
+  title.className = "sync-feed-title";
+  title.style.marginBottom = "0";
+  title.textContent = "AI Game Master · Daily Chronicle";
+
+  const genBtn = document.createElement("button");
+  genBtn.type = "button";
+  genBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  genBtn.textContent = "Generate Daily Recap";
+
+  const feedback = document.createElement("p");
+  feedback.className = "inline-feedback";
+
+  genBtn.addEventListener("click", async () => {
+    genBtn.disabled = true;
+    genBtn.textContent = "Chronicling...";
+    feedback.className = "inline-feedback";
+    feedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/ai/daily-recap", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent =
+          data.error || `Daily Chronicle failed (HTTP ${res.status}).`;
+        return;
+      }
+
+      liveAiChronicle = {
+        ...(data.chronicle || {}),
+        model: data.model || "BYOK",
+        preset: data.preset || "",
+        latencyMs: data.latencyMs ?? 0,
+        activitiesReviewed: data.activitiesReviewed ?? 0,
+      };
+      if (currentSignedInUser) {
+        await Promise.all([
+          loadPartyState(currentSignedInUser),
+          loadVaultState(currentSignedInUser),
+        ]);
+      }
+    } catch {
+      feedback.className = "inline-feedback is-error";
+      feedback.textContent =
+        "Network error while generating AI Daily Chronicle.";
+    } finally {
+      genBtn.disabled = false;
+      genBtn.textContent = "Generate Daily Recap";
+    }
+  });
+
+  headRow.append(title, genBtn);
+  panel.append(headRow);
+
+  if (!liveAiChronicle) {
+    const hint = document.createElement("p");
+    hint.className = "vault-key-note";
+    hint.textContent =
+      "Save your BYOK AI key below (Google AI Studio Gemini, OpenAI, Anthropic, or Ollama) to judge qualitative quests directly or generate a Tavern Chronicler recap from your real activities.";
+    panel.append(hint, feedback);
+    return panel;
+  }
+
+  const subHead = document.createElement("div");
+  subHead.className = "grimoire-chapter-head";
+  subHead.style.marginBottom = "6px";
+
+  const headline = document.createElement("span");
+  headline.className = "grimoire-chapter-name";
+  headline.textContent = liveAiChronicle.headline || "Daily Chronicle";
+
+  const modelChip = document.createElement("span");
+  modelChip.className = "sync-feed-tag";
+  modelChip.textContent = `${liveAiChronicle.model || "BYOK"} · ${liveAiChronicle.activitiesReviewed ?? 0} quest(s)`;
+
+  subHead.append(headline, modelChip);
+
+  const recapP = document.createElement("p");
+  recapP.className = "vault-key-note";
+  recapP.style.color = "var(--ink-cream)";
+  recapP.textContent = liveAiChronicle.recap || "";
+
+  const ul = document.createElement("ul");
+  ul.className = "sync-feed-list";
+  ul.style.marginTop = "8px";
+
+  const mvpLi = document.createElement("li");
+  mvpLi.className = "sync-feed-item";
+  const mvpTag = document.createElement("span");
+  mvpTag.className = "sync-feed-tag";
+  mvpTag.textContent = "[MVP] ";
+  const mvpSpan = document.createElement("span");
+  mvpSpan.append(mvpTag, liveAiChronicle.mvpHighlight || "");
+  mvpLi.append(mvpSpan);
+
+  const nextLi = document.createElement("li");
+  nextLi.className = "sync-feed-item";
+  const nextTag = document.createElement("span");
+  nextTag.className = "sync-feed-tag";
+  nextTag.textContent = "[NEXT QUEST] ";
+  const nextSpan = document.createElement("span");
+  nextSpan.append(nextTag, liveAiChronicle.nextQuestSuggestion || "");
+  nextLi.append(nextSpan);
+
+  ul.append(mvpLi, nextLi);
+  panel.append(subHead, recapP, ul, feedback);
+  return panel;
+}
+
 function buildActivePartyView(
   data,
   currentUser,
@@ -2781,6 +3010,7 @@ function buildActivePartyView(
   );
   fragment.append(buildGrimoirePanel(skillBookData));
   fragment.append(buildDriveDocsPanel(driveDocsData));
+  fragment.append(buildAiChroniclePanel());
   fragment.append(buildLiveFeeds(questsData, challengeData, syncRunsData));
 
   return fragment;
@@ -2854,6 +3084,7 @@ async function loadPartyState(currentUser) {
       );
       partyLiveRoot.append(buildGrimoirePanel(skillBookData));
       partyLiveRoot.append(buildDriveDocsPanel(driveDocsData));
+      partyLiveRoot.append(buildAiChroniclePanel());
       partyLiveRoot.append(buildLiveFeeds(questsData, challengeData, syncRunsData));
     } else {
       clearPendingInvite();
@@ -2995,9 +3226,22 @@ function attachClearButton(provider, feedbackEl, reloadFn) {
 function buildAiVaultCard(conn, reloadFn) {
   const { card } = createVaultCardShell(
     "AI Quest Judge",
-    "Evaluates Notion quests, Obsidian notes & Docs",
+    "Evaluates qualitative quests & generates Daily Chronicles",
     conn,
   );
+
+  if (conn.lastSyncedAt) {
+    const syncMeta = document.createElement("p");
+    syncMeta.className = "vault-key-note";
+    syncMeta.textContent = `Last tested / used: ${formatUtcClock(conn.lastSyncedAt)}`;
+    card.append(syncMeta);
+  }
+  if (conn.lastError) {
+    const errNote = document.createElement("p");
+    errNote.className = "vault-error-note";
+    errNote.textContent = `Last error: ${conn.lastError}`;
+    card.append(errNote);
+  }
 
   const form = document.createElement("form");
   const presetOptions = Object.entries(AI_PRESET_DEFAULTS).map(([k, v]) => [
@@ -3049,7 +3293,42 @@ function buildAiVaultCard(conn, reloadFn) {
   saveBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
   saveBtn.textContent = "Save AI Key";
   actions.append(saveBtn);
+
   if (conn.configured) {
+    const testBtn = document.createElement("button");
+    testBtn.type = "button";
+    testBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+    testBtn.textContent = "Test AI Judge";
+    testBtn.addEventListener("click", async () => {
+      testBtn.disabled = true;
+      testBtn.textContent = "Testing...";
+      feedback.className = "inline-feedback";
+      feedback.textContent = "";
+
+      try {
+        const res = await fetch("/api/ai/test", {
+          method: "POST",
+          headers: { Accept: "application/json" },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          feedback.className = "inline-feedback is-error";
+          feedback.textContent =
+            data.error || `AI Judge test failed (HTTP ${res.status}).`;
+          return;
+        }
+        const sv = data.sampleVerdict || {};
+        feedback.className = "inline-feedback is-ok";
+        feedback.textContent = `Connected (${data.model} in ${data.latencyMs ?? 0}ms) · Sample: ${sv.difficulty || "medium"} ${sv.primaryStat || "INT"} — ${sv.reasoning || "Ready"}`;
+      } catch {
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent = "Network error while testing AI Quest Judge.";
+      } finally {
+        testBtn.disabled = false;
+        testBtn.textContent = "Test AI Judge";
+      }
+    });
+    actions.append(testBtn);
     actions.append(attachClearButton("ai_provider", feedback, reloadFn));
   }
 
@@ -4066,7 +4345,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.3.1"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.3.2"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {
