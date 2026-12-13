@@ -395,6 +395,80 @@ async function triggerDriveDocsSync(buttonEl, defaultLabel, setInlineFeedback) {
   }
 }
 
+async function triggerHevySync(buttonEl, defaultLabel, setInlineFeedback) {
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "Syncing Hevy...";
+  }
+  if (setInlineFeedback) {
+    setInlineFeedback("", false);
+  }
+
+  try {
+    const res = await fetch("/api/sync/hevy", {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const msg = data.error || `Hevy sync failed (HTTP ${res.status}).`;
+      liveSyncNotice = msg;
+      liveSyncNoticeIsError = true;
+      if (setInlineFeedback) setInlineFeedback(msg, true);
+      if (currentSignedInUser) {
+        await Promise.all([
+          loadPartyState(currentSignedInUser),
+          loadVaultState(currentSignedInUser),
+        ]);
+      }
+      return;
+    }
+
+    const s = data.summary || {};
+    const parts = [];
+    if (s.workoutsIngested > 0) {
+      parts.push(
+        `Synced ${s.workoutsIngested} Hevy workout(s) (${s.totalSets ?? 0} sets)`,
+      );
+      parts.push(`+${s.totalXpAwarded} XP`);
+      parts.push(`+${s.totalGoldAwarded} Gold`);
+      if (s.totalHpRecovered > 0) {
+        parts.push(`+${s.totalHpRecovered} HP`);
+      }
+      if (s.totalChallengePoints > 0) {
+        parts.push(`+${s.totalChallengePoints} Challenge pts`);
+      }
+      if (s.cappedCount > 0) {
+        parts.push(`daily 300 XP cap hit on ${s.cappedCount}`);
+      }
+    } else {
+      parts.push(
+        `Hevy up to date (${s.workoutsScanned ?? 0} workouts scanned, ${s.skippedAlreadySynced ?? 0} already synced)`,
+      );
+    }
+
+    const msg = parts.join(" · ");
+    liveSyncNotice = msg;
+    liveSyncNoticeIsError = false;
+    if (setInlineFeedback) setInlineFeedback(msg, false);
+
+    await refreshLiveGameplay();
+    if (currentSignedInUser) {
+      await loadVaultState(currentSignedInUser, msg);
+    }
+  } catch {
+    const errMsg = "Network error while syncing Hevy workouts.";
+    liveSyncNotice = errMsg;
+    liveSyncNoticeIsError = true;
+    if (setInlineFeedback) setInlineFeedback(errMsg, true);
+  } finally {
+    if (buttonEl) {
+      buttonEl.disabled = false;
+      buttonEl.textContent = defaultLabel;
+    }
+  }
+}
+
 async function triggerSyncAll(buttonEl, defaultLabel) {
   if (buttonEl) {
     buttonEl.disabled = true;
@@ -435,6 +509,10 @@ async function triggerSyncAll(buttonEl, defaultLabel) {
       if (c.driveDocs.ok) names.push("Docs/Sheets");
       else if (c.driveDocs.error)
         errors.push(`Docs/Sheets: ${c.driveDocs.error}`);
+    }
+    if (c.hevy?.configured) {
+      if (c.hevy.ok) names.push("Hevy");
+      else if (c.hevy.error) errors.push(`Hevy: ${c.hevy.error}`);
     }
 
     const parts = [
@@ -2045,7 +2123,11 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
               ? "OBSIDIAN"
               : rawSource === "notion"
                 ? "NOTION"
-                : rawSource.toUpperCase();
+                : rawSource === "hevy"
+                  ? "HEVY"
+                  : rawSource === "health_webhook"
+                    ? "HEALTH"
+                    : rawSource.toUpperCase();
       tag.textContent = `[${sourceLabel}]`;
       const statStr = act.secondaryStat
         ? `${act.primaryStat}+${act.secondaryStat}`
@@ -2175,7 +2257,11 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
           ? "obsidian_drive"
           : s.provider === "drive_docs"
             ? "drive_docs"
-            : "notion";
+            : s.provider === "hevy"
+              ? "hevy"
+              : s.provider === "health_webhook"
+                ? "health_webhook"
+                : "notion";
 
       const left = document.createElement("span");
       const provTag = document.createElement("span");
@@ -2185,7 +2271,11 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
           ? "[OBSIDIAN] "
           : provider === "drive_docs"
             ? "[DOCS/SHEETS] "
-            : "[NOTION] ";
+            : provider === "hevy"
+              ? "[HEVY] "
+              : provider === "health_webhook"
+                ? "[HEALTH] "
+                : "[NOTION] ";
 
       const trigTag = document.createElement("span");
       trigTag.className = "sync-feed-tag";
@@ -2215,6 +2305,19 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
           }
           if (s.cappedCount > 0) {
             detail += ` · daily cap hit`;
+          }
+        } else if (provider === "hevy") {
+          detail = ` · ${s.workoutsIngested ?? 0} workout(s) · ${s.totalSets ?? 0} sets · +${s.totalXpAwarded ?? 0} XP · +${s.totalGoldAwarded ?? 0}g`;
+          if (s.totalHpRecovered > 0) {
+            detail += ` · +${s.totalHpRecovered} HP`;
+          }
+          if (s.cappedCount > 0) {
+            detail += ` · daily cap hit`;
+          }
+        } else if (provider === "health_webhook") {
+          detail = ` · ${s.occurredOn || "daily"} · +${s.xpDelta ?? 0} XP · +${s.goldDelta ?? 0}g`;
+          if (s.hpRecovered > 0) {
+            detail += ` · +${s.hpRecovered} HP`;
           }
         } else {
           detail = ` · ${run.eventsIngested ?? 0} quest(s) · +${s.totalXpAwarded ?? 0} XP · +${s.totalGoldAwarded ?? 0}g`;
@@ -3243,9 +3346,22 @@ function buildDriveVaultCard(conn, reloadFn) {
 function buildHevyVaultCard(conn, reloadFn) {
   const { card } = createVaultCardShell(
     "Hevy Weightlifting",
-    "STR & END strength workouts (requires Hevy Pro API key)",
+    "STR & END workouts (Hevy Pro API or Free Hevy/Strong CSV)",
     conn,
   );
+
+  if (conn.lastSyncedAt) {
+    const syncMeta = document.createElement("p");
+    syncMeta.className = "vault-key-note";
+    syncMeta.textContent = `Last synced: ${formatUtcClock(conn.lastSyncedAt)}`;
+    card.append(syncMeta);
+  }
+  if (conn.lastError) {
+    const errNote = document.createElement("p");
+    errNote.className = "vault-error-note";
+    errNote.textContent = `Last error: ${conn.lastError}`;
+    card.append(errNote);
+  }
 
   const form = document.createElement("form");
   const unitField = createField("vault-hevy-unit", "Weight Unit", {
@@ -3274,6 +3390,23 @@ function buildHevyVaultCard(conn, reloadFn) {
   saveBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
   saveBtn.textContent = "Save Hevy";
   actions.append(saveBtn);
+
+  if (conn.hasSecret) {
+    const syncBtn = document.createElement("button");
+    syncBtn.type = "button";
+    syncBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+    syncBtn.textContent = "Sync Hevy";
+    syncBtn.addEventListener("click", () =>
+      triggerHevySync(syncBtn, "Sync Hevy", (msg, isErr) => {
+        feedback.className = isErr
+          ? "inline-feedback is-error"
+          : "inline-feedback is-ok";
+        feedback.textContent = msg;
+      }),
+    );
+    actions.append(syncBtn);
+  }
+
   if (conn.configured) {
     actions.append(attachClearButton("hevy", feedback, reloadFn));
   }
@@ -3315,6 +3448,96 @@ function buildHevyVaultCard(conn, reloadFn) {
 
   form.append(unitField.group, keyField.group, actions, feedback);
   card.append(form);
+
+  const csvBox = document.createElement("div");
+  csvBox.style.marginTop = "14px";
+  csvBox.style.paddingTop = "12px";
+  csvBox.style.borderTop = "1px solid var(--border-timber)";
+
+  const csvLabel = document.createElement("label");
+  csvLabel.className = "field-label";
+  csvLabel.htmlFor = "vault-hevy-csv-input";
+  csvLabel.textContent = "Free Tier: Import Hevy / Strong CSV";
+
+  const csvInput = document.createElement("input");
+  csvInput.id = "vault-hevy-csv-input";
+  csvInput.type = "file";
+  csvInput.accept = ".csv,text/csv";
+  csvInput.className = "field-input";
+  csvInput.style.marginTop = "6px";
+
+  const csvActions = document.createElement("div");
+  csvActions.className = "vault-actions";
+  csvActions.style.marginTop = "8px";
+
+  const importCsvBtn = document.createElement("button");
+  importCsvBtn.type = "button";
+  importCsvBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  importCsvBtn.textContent = "Import CSV";
+  csvActions.append(importCsvBtn);
+
+  const csvFeedback = document.createElement("p");
+  csvFeedback.className = "inline-feedback";
+
+  importCsvBtn.addEventListener("click", async () => {
+    const file = csvInput.files?.[0];
+    if (!file) {
+      csvFeedback.className = "inline-feedback is-error";
+      csvFeedback.textContent = "Choose a Hevy or Strong CSV export file first.";
+      return;
+    }
+
+    importCsvBtn.disabled = true;
+    importCsvBtn.textContent = "Importing CSV...";
+    csvFeedback.className = "inline-feedback";
+    csvFeedback.textContent = "";
+
+    try {
+      const csvText = await file.text();
+      const res = await fetch("/api/import/hevy-csv", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          csvText,
+          weightUnit: unitField.control.value,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        const msg = data.error || `CSV import failed (HTTP ${res.status}).`;
+        csvFeedback.className = "inline-feedback is-error";
+        csvFeedback.textContent = msg;
+        liveSyncNotice = msg;
+        liveSyncNoticeIsError = true;
+        return;
+      }
+
+      const s = data.summary || {};
+      const msg =
+        s.workoutsIngested > 0
+          ? `Imported ${s.workoutsIngested} workout(s) (${s.totalSets ?? 0} sets) · +${s.totalXpAwarded} XP · +${s.totalGoldAwarded} Gold${s.totalHpRecovered > 0 ? ` · +${s.totalHpRecovered} HP` : ""}`
+          : `CSV scanned (${s.workoutsScanned ?? 0} workouts, all already synced or too old).`;
+
+      csvFeedback.className = "inline-feedback is-ok";
+      csvFeedback.textContent = msg;
+      liveSyncNotice = msg;
+      liveSyncNoticeIsError = false;
+      csvInput.value = "";
+      await refreshLiveGameplay();
+    } catch {
+      csvFeedback.className = "inline-feedback is-error";
+      csvFeedback.textContent = "Network error while importing Hevy CSV.";
+    } finally {
+      importCsvBtn.disabled = false;
+      importCsvBtn.textContent = "Import CSV";
+    }
+  });
+
+  csvBox.append(csvLabel, csvInput, csvActions, csvFeedback);
+  card.append(csvBox);
   return card;
 }
 
@@ -3325,6 +3548,19 @@ function buildHealthWebhookVaultCard(conn, webhookEndpoint, reloadFn) {
     conn,
   );
 
+  if (conn.lastSyncedAt) {
+    const syncMeta = document.createElement("p");
+    syncMeta.className = "vault-key-note";
+    syncMeta.textContent = `Last webhook / check-in: ${formatUtcClock(conn.lastSyncedAt)}`;
+    card.append(syncMeta);
+  }
+  if (conn.lastError) {
+    const errNote = document.createElement("p");
+    errNote.className = "vault-error-note";
+    errNote.textContent = `Last error: ${conn.lastError}`;
+    card.append(errNote);
+  }
+
   const endpointBox = document.createElement("div");
   endpointBox.className = "vault-endpoint-box";
   const epLabel = document.createElement("span");
@@ -3334,6 +3570,11 @@ function buildHealthWebhookVaultCard(conn, webhookEndpoint, reloadFn) {
   const epLine = document.createElement("div");
   epLine.className = "vault-mono-line";
   epLine.textContent = webhookEndpoint;
+  const payloadHint = document.createElement("div");
+  payloadHint.className = "vault-mono-line";
+  payloadHint.style.marginTop = "6px";
+  payloadHint.textContent =
+    'POST JSON: { "calories": 2400, "protein_g": 165, "steps": 9000, "sleep_hours": 7.5 }';
   const copyEpBtn = document.createElement("button");
   copyEpBtn.type = "button";
   copyEpBtn.className = "pixel-btn pixel-btn-ghost pixel-btn-sm";
@@ -3341,7 +3582,7 @@ function buildHealthWebhookVaultCard(conn, webhookEndpoint, reloadFn) {
   copyEpBtn.addEventListener("click", () =>
     copyTextWithButtonFeedback(webhookEndpoint, copyEpBtn, "Copy Endpoint"),
   );
-  endpointBox.append(epLabel, epLine, copyEpBtn);
+  endpointBox.append(epLabel, epLine, payloadHint, copyEpBtn);
   card.append(endpointBox);
 
   const revealSlot = document.createElement("div");
@@ -3489,6 +3730,114 @@ function buildHealthWebhookVaultCard(conn, webhookEndpoint, reloadFn) {
 
   form.append(kcalField.group, proteinField.group, actions, feedback);
   card.append(form);
+
+  const quickBox = document.createElement("form");
+  quickBox.style.marginTop = "14px";
+  quickBox.style.paddingTop = "12px";
+  quickBox.style.borderTop = "1px solid var(--border-timber)";
+
+  const quickTitle = document.createElement("div");
+  quickTitle.className = "field-label";
+  quickTitle.style.marginBottom = "8px";
+  quickTitle.textContent = "Quick Daily Health & Nutrition Log";
+
+  const calIn = createField("vault-log-cal", "Calories (kcal)", {
+    type: "number",
+    min: 0,
+    max: 15000,
+    placeholder: "2400",
+  });
+  const protIn = createField("vault-log-prot", "Protein (g)", {
+    type: "number",
+    min: 0,
+    max: 600,
+    placeholder: "165",
+  });
+  const stepsIn = createField("vault-log-steps", "Steps", {
+    type: "number",
+    min: 0,
+    max: 150000,
+    placeholder: "9000",
+  });
+  const sleepIn = createField("vault-log-sleep", "Sleep (hrs)", {
+    type: "number",
+    min: 0,
+    max: 24,
+    step: "0.5",
+    placeholder: "7.5",
+  });
+
+  const quickActions = document.createElement("div");
+  quickActions.className = "vault-actions";
+  const logBtn = document.createElement("button");
+  logBtn.type = "submit";
+  logBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+  logBtn.textContent = "Log Daily Health";
+  quickActions.append(logBtn);
+
+  const quickFeedback = document.createElement("p");
+  quickFeedback.className = "inline-feedback";
+
+  quickBox.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    logBtn.disabled = true;
+    logBtn.textContent = "Logging...";
+    quickFeedback.className = "inline-feedback";
+    quickFeedback.textContent = "";
+
+    try {
+      const res = await fetch("/api/health/log", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          calories: calIn.control.value ? Number(calIn.control.value) : 0,
+          protein_g: protIn.control.value ? Number(protIn.control.value) : 0,
+          steps: stepsIn.control.value ? Number(stepsIn.control.value) : 0,
+          sleep_hours: sleepIn.control.value ? Number(sleepIn.control.value) : 0,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        const msg = data.error || `Daily health log failed (HTTP ${res.status}).`;
+        quickFeedback.className = "inline-feedback is-error";
+        quickFeedback.textContent = msg;
+        liveSyncNotice = msg;
+        liveSyncNoticeIsError = true;
+        return;
+      }
+
+      const s = data.summary || {};
+      const msg = s.idempotent
+        ? `Health check-in already up to date for ${s.occurredOn} (${s.totalDayXp} XP).`
+        : `Health check-in ${s.upgraded ? "upgraded" : "logged"} (${s.occurredOn}) · +${s.xpDelta} XP · +${s.goldDelta} Gold${s.hpRecovered > 0 ? ` · +${s.hpRecovered} HP` : ""}`;
+
+      quickFeedback.className = "inline-feedback is-ok";
+      quickFeedback.textContent = msg;
+      liveSyncNotice = msg;
+      liveSyncNoticeIsError = false;
+      await refreshLiveGameplay();
+    } catch {
+      quickFeedback.className = "inline-feedback is-error";
+      quickFeedback.textContent = "Network error while logging daily health.";
+    } finally {
+      logBtn.disabled = false;
+      logBtn.textContent = "Log Daily Health";
+    }
+  });
+
+  quickBox.append(
+    quickTitle,
+    calIn.group,
+    protIn.group,
+    stepsIn.group,
+    sleepIn.group,
+    quickActions,
+    quickFeedback,
+  );
+  card.append(quickBox);
   return card;
 }
 
@@ -3717,7 +4066,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.2.3"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.3.1"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {

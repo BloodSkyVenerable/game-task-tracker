@@ -3,11 +3,13 @@ import { isEncryptionKeyConfigured } from "./crypto";
 import { ensureDatabaseSchema } from "./db";
 import { DriveDocsSyncSummary, syncDriveDocsForUser } from "./drive-docs";
 import { GoogleDriveEnv } from "./google-drive";
+import { HevySyncSummary, syncHevyForUser } from "./hevy";
 import { NotionSyncSummary, syncNotionForUser } from "./notion";
 import { ObsidianSyncSummary, syncObsidianForUser } from "./obsidian";
 
 export interface SyncEnv extends GoogleDriveEnv {
   NOTION_API_BASE?: string;
+  HEVY_API_BASE?: string;
 }
 
 interface ConnectorOutcome<T> {
@@ -30,6 +32,7 @@ export interface SyncAllUserReport {
     notion: ConnectorOutcome<NotionSyncSummary>;
     obsidian: ConnectorOutcome<ObsidianSyncSummary>;
     driveDocs: ConnectorOutcome<DriveDocsSyncSummary>;
+    hevy: ConnectorOutcome<HevySyncSummary>;
   };
 }
 
@@ -93,7 +96,7 @@ export async function runAllSyncsForUser(
       `SELECT provider, encrypted_secrets, config_json
        FROM user_connections
        WHERE user_id = ?
-         AND provider IN ('notion', 'google_drive')
+         AND provider IN ('notion', 'google_drive', 'hevy')
          AND encrypted_secrets != ''`,
     )
     .bind(userId)
@@ -108,6 +111,7 @@ export async function runAllSyncsForUser(
     notion: defaultOutcome<NotionSyncSummary>(),
     obsidian: defaultOutcome<ObsidianSyncSummary>(),
     driveDocs: defaultOutcome<DriveDocsSyncSummary>(),
+    hevy: defaultOutcome<HevySyncSummary>(),
   };
 
   let ranCount = 0;
@@ -204,6 +208,27 @@ export async function runAllSyncsForUser(
     }
   }
 
+  // 3. Hevy Strength Training API
+  const hevyRow = rowsByProvider.get("hevy");
+  if (hevyRow && encryptionReady) {
+    connectors.hevy.configured = true;
+    ranCount += 1;
+    try {
+      const res = await syncHevyForUser(db, env, userId, triggerType);
+      connectors.hevy.ok = true;
+      connectors.hevy.summary = res.summary;
+      succeededCount += 1;
+      totalEventsIngested += res.summary.workoutsIngested;
+      totalXpAwarded += res.summary.totalXpAwarded;
+      totalGoldAwarded += res.summary.totalGoldAwarded;
+    } catch (err) {
+      connectors.hevy.error = (
+        err instanceof Error ? err.message : "Hevy sync failed."
+      ).slice(0, 260);
+      failedCount += 1;
+    }
+  }
+
   return {
     userId,
     triggerType,
@@ -249,7 +274,7 @@ export async function handleSyncAll(
       {
         ok: false,
         error:
-          "No connectors configured yet. Save Notion, Obsidian Drive, or Google Docs/Sheets in BYOK Key Vault first.",
+          "No connectors configured yet. Save Notion, Obsidian Drive, Docs/Sheets, or Hevy in BYOK Key Vault first.",
       },
       400,
     );
@@ -265,6 +290,9 @@ export async function handleSyncAll(
         : null,
       report.connectors.driveDocs.error
         ? `Docs/Sheets: ${report.connectors.driveDocs.error}`
+        : null,
+      report.connectors.hevy.error
+        ? `Hevy: ${report.connectors.hevy.error}`
         : null,
     ].filter(Boolean);
 
@@ -310,7 +338,7 @@ export async function runScheduledDailySync(
     `SELECT DISTINCT user_id
      FROM user_connections
      WHERE encrypted_secrets != ''
-       AND provider IN ('notion', 'google_drive')
+       AND provider IN ('notion', 'google_drive', 'hevy')
      ORDER BY user_id
      LIMIT 25`,
   ).all<{ user_id: string }>();

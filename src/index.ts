@@ -22,6 +22,14 @@ import {
   handleSyncDriveDocs,
 } from "./drive-docs";
 import {
+  handleHealthWebhook,
+  handleManualHealthLog,
+} from "./health-webhook";
+import {
+  handleImportHevyCsv,
+  handleSyncHevy,
+} from "./hevy";
+import {
   handleListSyncRuns,
   handleSyncNotion,
 } from "./notion";
@@ -56,6 +64,7 @@ export interface Env {
   NOTION_API_BASE?: string;
   GOOGLE_DRIVE_API_BASE?: string;
   GOOGLE_OAUTH_TOKEN_URL?: string;
+  HEVY_API_BASE?: string;
 }
 
 interface RequestWithCf extends Request {
@@ -213,6 +222,22 @@ export default {
       return handleSyncAll(request, env);
     }
 
+    if (url.pathname === "/api/sync/hevy" && request.method === "POST") {
+      return handleSyncHevy(request, env);
+    }
+
+    if (url.pathname === "/api/import/hevy-csv" && request.method === "POST") {
+      return handleImportHevyCsv(request, env);
+    }
+
+    if (url.pathname === "/api/webhooks/health" && request.method === "POST") {
+      return handleHealthWebhook(request, env);
+    }
+
+    if (url.pathname === "/api/health/log" && request.method === "POST") {
+      return handleManualHealthLog(request, env);
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
       const database = await checkDatabaseStatus(env.DB);
@@ -220,7 +245,7 @@ export default {
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.2.3",
+        version: "0.3.1",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {
@@ -234,15 +259,15 @@ export default {
           cron: "0 6 * * *",
           timezone: "UTC",
           description:
-            "Daily auto-sync at 06:00 UTC (live: Notion + Obsidian + Docs/Sheets)",
+            "Daily auto-sync at 06:00 UTC (live: Notion + Obsidian + Docs/Sheets + Hevy)",
         },
         partyMode: "2-player co-op & rivalry (BYOK)",
         connectors: {
           notion: "live (Quest Board sync — API 2025-09-03)",
           obsidianDrive: "live (Zettelkasten Skill Book via Drive)",
           googleDocsSheets: "live (Docs word milestones & Sheets CSV)",
-          hevyTraining: "planned",
-          nutritionBridge: "planned (iOS/Android Health Webhook)",
+          hevyTraining: "live (Hevy Pro API + Free Hevy/Strong CSV)",
+          nutritionBridge: "live (iOS/Android Health Webhook + Daily Log)",
           aiJudge: "planned (BYOK Gemini / OpenAI / Ollama)",
         },
       });
