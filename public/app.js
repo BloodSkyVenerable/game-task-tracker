@@ -315,6 +315,160 @@ async function triggerObsidianSync(buttonEl, defaultLabel, setInlineFeedback) {
   }
 }
 
+async function triggerDriveDocsSync(buttonEl, defaultLabel, setInlineFeedback) {
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "Syncing Docs/Sheets...";
+  }
+  if (setInlineFeedback) {
+    setInlineFeedback("", false);
+  }
+
+  try {
+    const res = await fetch("/api/sync/drive-docs", {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const msg =
+        data.error || `Google Docs / Sheets sync failed (HTTP ${res.status}).`;
+      liveSyncNotice = msg;
+      liveSyncNoticeIsError = true;
+      if (setInlineFeedback) setInlineFeedback(msg, true);
+      if (currentSignedInUser) {
+        await Promise.all([
+          loadPartyState(currentSignedInUser),
+          loadVaultState(currentSignedInUser),
+        ]);
+      }
+      return;
+    }
+
+    const s = data.summary || {};
+    const parts = [];
+    if (s.activitiesCreated > 0) {
+      parts.push(
+        `Synced ${s.docsScanned ?? 0} doc(s) & ${s.sheetsScanned ?? 0} sheet(s) (${s.activitiesCreated} milestone(s))`,
+      );
+      parts.push(`+${s.totalXpAwarded} XP`);
+      parts.push(`+${s.totalGoldAwarded} Gold`);
+      if (s.totalChallengePoints > 0) {
+        parts.push(`+${s.totalChallengePoints} Challenge pts`);
+      }
+      if (s.cappedCount > 0) {
+        parts.push(`daily 250 XP cap hit on ${s.cappedCount}`);
+      }
+    } else if (s.exportedFiles > 0) {
+      parts.push(
+        `Scanned ${s.exportedFiles} updated deliverable(s) (write 150+ net words in Docs or check rows in Sheets for XP)`,
+      );
+    } else {
+      parts.push(
+        `Docs & Sheets up to date (${s.scannedFiles ?? 0} files scanned, ${s.unchangedSkipped ?? 0} unchanged)`,
+      );
+    }
+
+    if (s.deferredCount > 0) {
+      parts.push(`${s.deferredCount} more queued — click Sync again`);
+    }
+
+    const msg = parts.join(" · ");
+    liveSyncNotice = msg;
+    liveSyncNoticeIsError = false;
+    if (setInlineFeedback) setInlineFeedback(msg, false);
+
+    await refreshLiveGameplay();
+    if (currentSignedInUser) {
+      await loadVaultState(currentSignedInUser, msg);
+    }
+  } catch {
+    const errMsg = "Network error while syncing Google Docs / Sheets.";
+    liveSyncNotice = errMsg;
+    liveSyncNoticeIsError = true;
+    if (setInlineFeedback) setInlineFeedback(errMsg, true);
+  } finally {
+    if (buttonEl) {
+      buttonEl.disabled = false;
+      buttonEl.textContent = defaultLabel;
+    }
+  }
+}
+
+async function triggerSyncAll(buttonEl, defaultLabel) {
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "Syncing All...";
+  }
+
+  try {
+    const res = await fetch("/api/sync/all", {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const msg = data.error || `Sync All failed (HTTP ${res.status}).`;
+      liveSyncNotice = msg;
+      liveSyncNoticeIsError = true;
+      if (currentSignedInUser) {
+        await Promise.all([
+          loadPartyState(currentSignedInUser),
+          loadVaultState(currentSignedInUser),
+        ]);
+      }
+      return;
+    }
+
+    const c = data.connectors || {};
+    const names = [];
+    const errors = [];
+    if (c.notion?.configured) {
+      if (c.notion.ok) names.push("Notion");
+      else if (c.notion.error) errors.push(`Notion: ${c.notion.error}`);
+    }
+    if (c.obsidian?.configured) {
+      if (c.obsidian.ok) names.push("Obsidian");
+      else if (c.obsidian.error) errors.push(`Obsidian: ${c.obsidian.error}`);
+    }
+    if (c.driveDocs?.configured) {
+      if (c.driveDocs.ok) names.push("Docs/Sheets");
+      else if (c.driveDocs.error)
+        errors.push(`Docs/Sheets: ${c.driveDocs.error}`);
+    }
+
+    const parts = [
+      `Synced ${names.join(", ") || "connectors"} (${data.totalEventsIngested ?? 0} event(s))`,
+    ];
+    if ((data.totalXpAwarded ?? 0) > 0) {
+      parts.push(`+${data.totalXpAwarded} XP`);
+    }
+    if ((data.totalGoldAwarded ?? 0) > 0) {
+      parts.push(`+${data.totalGoldAwarded} Gold`);
+    }
+    if (errors.length > 0) {
+      parts.push(`Partial error: ${errors.join(" | ")}`);
+    }
+
+    const msg = parts.join(" · ");
+    liveSyncNotice = msg;
+    liveSyncNoticeIsError = errors.length > 0;
+
+    await refreshLiveGameplay();
+    if (currentSignedInUser) {
+      await loadVaultState(currentSignedInUser, msg);
+    }
+  } catch {
+    liveSyncNotice = "Network error while running Sync All.";
+    liveSyncNoticeIsError = true;
+  } finally {
+    if (buttonEl) {
+      buttonEl.disabled = false;
+      buttonEl.textContent = defaultLabel;
+    }
+  }
+}
+
 function formatUtcClock(isoString) {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) {
@@ -645,6 +799,14 @@ function buildPartySetupView(currentUser) {
   const actions = document.createElement("div");
   actions.className = "party-header-actions";
 
+  const syncAllBtn = document.createElement("button");
+  syncAllBtn.type = "button";
+  syncAllBtn.className = "pixel-btn pixel-btn-primary pixel-btn-sm";
+  syncAllBtn.textContent = "Sync All";
+  syncAllBtn.addEventListener("click", () =>
+    triggerSyncAll(syncAllBtn, "Sync All"),
+  );
+
   const syncNotionBtn = document.createElement("button");
   syncNotionBtn.type = "button";
   syncNotionBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
@@ -672,7 +834,7 @@ function buildPartySetupView(currentUser) {
     loadPartyState(currentUser);
   });
 
-  actions.append(syncNotionBtn, syncObsidianBtn, editProfileBtn);
+  actions.append(syncAllBtn, syncNotionBtn, syncObsidianBtn, editProfileBtn);
   toggleRow.append(introWrap, actions);
   fragment.append(toggleRow);
 
@@ -1873,7 +2035,18 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
       const left = document.createElement("span");
       const tag = document.createElement("span");
       tag.className = "sync-feed-tag";
-      tag.textContent = `[${String(act.source || "manual").toUpperCase()}]`;
+      const rawSource = String(act.source || "manual").toLowerCase();
+      const sourceLabel =
+        rawSource === "google_docs"
+          ? "DOCS"
+          : rawSource === "google_sheets"
+            ? "SHEETS"
+            : rawSource === "obsidian_drive"
+              ? "OBSIDIAN"
+              : rawSource === "notion"
+                ? "NOTION"
+                : rawSource.toUpperCase();
+      tag.textContent = `[${sourceLabel}]`;
       const statStr = act.secondaryStat
         ? `${act.primaryStat}+${act.secondaryStat}`
         : act.primaryStat;
@@ -1998,13 +2171,21 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
 
       const s = run.summary || {};
       const provider =
-        s.provider === "obsidian_drive" ? "obsidian_drive" : "notion";
+        s.provider === "obsidian_drive"
+          ? "obsidian_drive"
+          : s.provider === "drive_docs"
+            ? "drive_docs"
+            : "notion";
 
       const left = document.createElement("span");
       const provTag = document.createElement("span");
       provTag.className = "sync-feed-tag";
       provTag.textContent =
-        provider === "obsidian_drive" ? "[OBSIDIAN] " : "[NOTION] ";
+        provider === "obsidian_drive"
+          ? "[OBSIDIAN] "
+          : provider === "drive_docs"
+            ? "[DOCS/SHEETS] "
+            : "[NOTION] ";
 
       const trigTag = document.createElement("span");
       trigTag.className = "sync-feed-tag";
@@ -2021,6 +2202,14 @@ function buildLiveFeeds(questsData, challengeData, syncRunsData) {
       if (isOk) {
         if (provider === "obsidian_drive") {
           detail = ` · ${s.notesIndexed ?? 0} notes indexed · ${run.eventsIngested ?? 0} activity · +${s.totalXpAwarded ?? 0} XP · +${s.totalGoldAwarded ?? 0}g`;
+          if (s.deferredCount > 0) {
+            detail += ` · ${s.deferredCount} deferred`;
+          }
+          if (s.cappedCount > 0) {
+            detail += ` · daily cap hit`;
+          }
+        } else if (provider === "drive_docs") {
+          detail = ` · ${s.docsScanned ?? 0} doc(s) · ${s.sheetsScanned ?? 0} sheet(s) · ${run.eventsIngested ?? 0} activity · +${s.totalXpAwarded ?? 0} XP · +${s.totalGoldAwarded ?? 0}g`;
           if (s.deferredCount > 0) {
             detail += ` · ${s.deferredCount} deferred`;
           }
@@ -2215,6 +2404,120 @@ function buildGrimoirePanel(skillBookData) {
   return panel;
 }
 
+function buildDriveDocsPanel(driveDocsData) {
+  const panel = document.createElement("section");
+  panel.className = "grimoire-panel";
+
+  const headRow = document.createElement("div");
+  headRow.className = "grimoire-chapter-head";
+  headRow.style.marginBottom = "8px";
+
+  const title = document.createElement("h3");
+  title.className = "sync-feed-title";
+  title.style.marginBottom = "0";
+  title.textContent = "Google Docs & Sheets Deliverables";
+  headRow.append(title);
+
+  const conn = driveDocsData?.connection || {};
+  if (conn.configured) {
+    const syncBtn = document.createElement("button");
+    syncBtn.type = "button";
+    syncBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+    syncBtn.textContent = "Sync Docs/Sheets";
+    syncBtn.addEventListener("click", () =>
+      triggerDriveDocsSync(syncBtn, "Sync Docs/Sheets"),
+    );
+    headRow.append(syncBtn);
+  }
+  panel.append(headRow);
+
+  if (!conn.configured) {
+    const prompt = document.createElement("p");
+    prompt.className = "vault-key-note";
+    prompt.textContent = conn.hasOAuthToken
+      ? "Optional: paste a Google Docs / Sheets Drive folder URL or ID in BYOK Key Vault below, click Save Folders, and click Sync Docs/Sheets to earn XP from writing milestones (+150 net words) and checked habit/calorie sheets."
+      : "Sign in with Google for Drive access and set your Docs/Sheets folder in BYOK Key Vault below to earn XP from Google Docs word milestones and Google Sheets CSV rows.";
+    panel.append(prompt);
+
+    if (conn.lastError) {
+      const errNote = document.createElement("p");
+      errNote.className = "vault-error-note";
+      errNote.textContent = `Last error: ${conn.lastError}`;
+      panel.append(errNote);
+    }
+    return panel;
+  }
+
+  const totals = driveDocsData?.totals || {};
+  const totalsRow = document.createElement("div");
+  totalsRow.style.display = "flex";
+  totalsRow.style.flexWrap = "wrap";
+  totalsRow.style.gap = "8px";
+  totalsRow.style.marginBottom = "12px";
+
+  const chips = [
+    `${totals.docsCount ?? 0} docs`,
+    `${totals.sheetsCount ?? 0} sheets`,
+    `${totals.totalCreditedWords ?? 0} credited words`,
+    `${totals.totalSheetRowsCompleted ?? 0} sheet rows`,
+  ];
+  for (const label of chips) {
+    const chip = document.createElement("span");
+    chip.className = "sync-feed-tag";
+    chip.textContent = label;
+    totalsRow.append(chip);
+  }
+  panel.append(totalsRow);
+
+  if (conn.lastError) {
+    const errNote = document.createElement("p");
+    errNote.className = "vault-error-note";
+    errNote.textContent = `Last sync error: ${conn.lastError}`;
+    panel.append(errNote);
+  }
+
+  const files = Array.isArray(driveDocsData?.files)
+    ? driveDocsData.files
+    : [];
+  if (files.length === 0) {
+    const emptyNote = document.createElement("p");
+    emptyNote.className = "vault-key-note";
+    emptyNote.textContent =
+      "No Google Docs or Sheets tracked yet. Click Sync Docs/Sheets to scan your deliverables folder (up to 250 XP/day).";
+    panel.append(emptyNote);
+    return panel;
+  }
+
+  const ul = document.createElement("ul");
+  ul.className = "sync-feed-list";
+  for (const file of files.slice(0, 8)) {
+    const li = document.createElement("li");
+    li.className = "sync-feed-item";
+
+    const isSheet = file.fileKind === "google_sheet";
+    const left = document.createElement("span");
+
+    const badge = document.createElement("span");
+    badge.className = `note-type-badge ${isSheet ? "is-sheet" : "is-doc"}`;
+    badge.textContent = isSheet ? "[SHEET]" : "[DOC]";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = ` ${file.title || file.filePath || "Untitled"}`;
+
+    const right = document.createElement("span");
+    right.textContent = isSheet
+      ? `${file.completedRowsCount ?? 0} completed row(s)`
+      : `${file.creditedWordCount ?? 0} credited / ${file.lastWordCount ?? 0} words`;
+
+    left.append(badge, nameSpan);
+    li.append(left, right);
+    ul.append(li);
+  }
+  panel.append(ul);
+
+  return panel;
+}
+
 function buildActivePartyView(
   data,
   currentUser,
@@ -2222,6 +2525,7 @@ function buildActivePartyView(
   challengeData,
   syncRunsData,
   skillBookData,
+  driveDocsData,
 ) {
   const fragment = document.createDocumentFragment();
   const { party, members } = data;
@@ -2248,6 +2552,14 @@ function buildActivePartyView(
 
   const actions = document.createElement("div");
   actions.className = "party-header-actions";
+
+  const syncAllBtn = document.createElement("button");
+  syncAllBtn.type = "button";
+  syncAllBtn.className = "pixel-btn pixel-btn-primary pixel-btn-sm";
+  syncAllBtn.textContent = "Sync All";
+  syncAllBtn.addEventListener("click", () =>
+    triggerSyncAll(syncAllBtn, "Sync All"),
+  );
 
   const syncNotionBtn = document.createElement("button");
   syncNotionBtn.type = "button";
@@ -2329,6 +2641,7 @@ function buildActivePartyView(
   });
 
   actions.append(
+    syncAllBtn,
     syncNotionBtn,
     syncObsidianBtn,
     copyCodeBtn,
@@ -2364,6 +2677,7 @@ function buildActivePartyView(
     buildActionDeck(currentUser, questsData?.potionStatus || null),
   );
   fragment.append(buildGrimoirePanel(skillBookData));
+  fragment.append(buildDriveDocsPanel(driveDocsData));
   fragment.append(buildLiveFeeds(questsData, challengeData, syncRunsData));
 
   return fragment;
@@ -2397,14 +2711,21 @@ async function loadPartyState(currentUser) {
   }
 
   try {
-    const [partyRes, questsRes, challengeRes, runsRes, skillBookRes] =
-      await Promise.all([
-        fetch("/api/party", { headers: { Accept: "application/json" }, cache: "no-store" }),
-        fetch("/api/quests", { headers: { Accept: "application/json" }, cache: "no-store" }),
-        fetch("/api/challenges/active", { headers: { Accept: "application/json" }, cache: "no-store" }),
-        fetch("/api/sync/runs", { headers: { Accept: "application/json" }, cache: "no-store" }),
-        fetch("/api/skill-book", { headers: { Accept: "application/json" }, cache: "no-store" }),
-      ]);
+    const [
+      partyRes,
+      questsRes,
+      challengeRes,
+      runsRes,
+      skillBookRes,
+      driveDocsRes,
+    ] = await Promise.all([
+      fetch("/api/party", { headers: { Accept: "application/json" }, cache: "no-store" }),
+      fetch("/api/quests", { headers: { Accept: "application/json" }, cache: "no-store" }),
+      fetch("/api/challenges/active", { headers: { Accept: "application/json" }, cache: "no-store" }),
+      fetch("/api/sync/runs", { headers: { Accept: "application/json" }, cache: "no-store" }),
+      fetch("/api/skill-book", { headers: { Accept: "application/json" }, cache: "no-store" }),
+      fetch("/api/drive-docs", { headers: { Accept: "application/json" }, cache: "no-store" }),
+    ]);
 
     if (!partyRes.ok) {
       throw new Error(`HTTP ${partyRes.status}`);
@@ -2417,6 +2738,9 @@ async function loadPartyState(currentUser) {
     const skillBookData = skillBookRes.ok
       ? await skillBookRes.json()
       : { connection: { configured: false, hasOAuthToken: false }, totals: {}, chapters: [], recentNotes: [] };
+    const driveDocsData = driveDocsRes.ok
+      ? await driveDocsRes.json()
+      : { connection: { configured: false, hasOAuthToken: false }, totals: {}, files: [] };
 
     partyLiveRoot.replaceChildren();
 
@@ -2426,6 +2750,7 @@ async function loadPartyState(currentUser) {
         buildActionDeck(currentUser, questsData?.potionStatus || null),
       );
       partyLiveRoot.append(buildGrimoirePanel(skillBookData));
+      partyLiveRoot.append(buildDriveDocsPanel(driveDocsData));
       partyLiveRoot.append(buildLiveFeeds(questsData, challengeData, syncRunsData));
     } else {
       clearPendingInvite();
@@ -2437,6 +2762,7 @@ async function loadPartyState(currentUser) {
           challengeData,
           syncRunsData,
           skillBookData,
+          driveDocsData,
         ),
       );
     }
@@ -2856,6 +3182,22 @@ function buildDriveVaultCard(conn, reloadFn) {
       }),
     );
     actions.append(syncNowBtn);
+  }
+
+  if (conn.hasSecret && conn.config?.docsFolderId) {
+    const syncDocsBtn = document.createElement("button");
+    syncDocsBtn.type = "button";
+    syncDocsBtn.className = "pixel-btn pixel-btn-secondary pixel-btn-sm";
+    syncDocsBtn.textContent = "Sync Docs/Sheets";
+    syncDocsBtn.addEventListener("click", () =>
+      triggerDriveDocsSync(syncDocsBtn, "Sync Docs/Sheets", (msg, isErr) => {
+        feedback.className = isErr
+          ? "inline-feedback is-error"
+          : "inline-feedback";
+        feedback.textContent = msg;
+      }),
+    );
+    actions.append(syncDocsBtn);
   }
 
   form.addEventListener("submit", async (e) => {
@@ -3375,7 +3717,7 @@ async function pingWorkerStatus() {
     }
 
     const data = await response.json();
-    statusBadge.textContent = `ONLINE (v${data.version ?? "0.2.2"})`;
+    statusBadge.textContent = `ONLINE (v${data.version ?? "0.2.3"})`;
     statusBadge.classList.add("is-online");
 
     if (coloEl) {

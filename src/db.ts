@@ -1,6 +1,6 @@
 import { MIGRATIONS } from "./schema";
 
-export const EXPECTED_TABLES = 12;
+export const EXPECTED_TABLES = 13;
 
 export interface DatabaseStatus {
   bound: boolean;

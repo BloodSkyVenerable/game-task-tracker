@@ -1529,6 +1529,18 @@ select.pixel-input {
   color: var(--ink-ash);
 }
 
+.note-type-badge.is-doc {
+  background-color: rgba(59, 105, 120, 0.3);
+  border-color: var(--steel-light);
+  color: #b4dce9;
+}
+
+.note-type-badge.is-sheet {
+  background-color: rgba(46, 125, 82, 0.25);
+  border-color: var(--emerald-bright);
+  color: #8ee0b0;
+}
+
 /* Responsive Breakpoints */
 @media (min-width: 780px) {
   .page-shell {

@@ -14,6 +14,16 @@ export interface DriveMarkdownFile {
   size: number;
 }
 
+export type DriveDeliverableKind = "google_doc" | "google_sheet";
+
+export interface DriveDeliverableFile {
+  id: string;
+  name: string;
+  filePath: string;
+  kind: DriveDeliverableKind;
+  modifiedTime: string;
+}
+
 interface StoredGoogleTokens {
   accessToken: string;
   refreshToken: string | null;
@@ -335,6 +345,140 @@ export async function downloadDriveTextFile(
 
   if (!res.ok) {
     throw mapDriveHttpError(res.status, "downloading markdown note");
+  }
+
+  const text = await res.text();
+  return text.length > 128_000 ? text.slice(0, 128_000) : text;
+}
+
+export async function listDocsAndSheetsInDriveFolder(
+  driveApiBase: string,
+  accessToken: string,
+  rootFolderId: string,
+  maxFolders = 10,
+): Promise<DriveDeliverableFile[]> {
+  if (!/^[a-zA-Z0-9_-]{10,128}$/.test(rootFolderId)) {
+    throw new DriveApiError(
+      400,
+      "Invalid Google Drive Docs / Sheets folder ID format.",
+    );
+  }
+
+  const base = driveApiBase.replace(/\/+$/, "");
+  const files: DriveDeliverableFile[] = [];
+  const queue: Array<{ id: string; prefix: string }> = [
+    { id: rootFolderId, prefix: "" },
+  ];
+  const visited = new Set<string>();
+
+  while (queue.length > 0 && visited.size < maxFolders) {
+    const folder = queue.shift()!;
+    if (visited.has(folder.id)) continue;
+    visited.add(folder.id);
+
+    let pageToken: string | null = null;
+    for (let page = 0; page < 5; page += 1) {
+      const q = `'${folder.id}' in parents and trashed = false`;
+      const params = new URLSearchParams({
+        q,
+        fields: "nextPageToken,files(id,name,mimeType,modifiedTime)",
+        pageSize: "100",
+        supportsAllDrives: "true",
+        includeItemsFromAllDrives: "true",
+      });
+      if (pageToken) {
+        params.set("pageToken", pageToken);
+      }
+
+      const res = await fetch(`${base}/drive/v3/files?${params.toString()}`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: "application/json",
+        },
+      });
+
+      if (!res.ok) {
+        throw mapDriveHttpError(res.status, "listing Docs / Sheets folder");
+      }
+
+      const data = (await res.json()) as {
+        nextPageToken?: string;
+        files?: Array<{
+          id?: unknown;
+          name?: unknown;
+          mimeType?: unknown;
+          modifiedTime?: unknown;
+        }>;
+      };
+
+      for (const item of data.files ?? []) {
+        const id = typeof item.id === "string" ? item.id.trim() : "";
+        const name = typeof item.name === "string" ? item.name.trim() : "";
+        const mimeType = typeof item.mimeType === "string" ? item.mimeType : "";
+        if (!id || !name || name.startsWith(".")) {
+          continue;
+        }
+
+        const filePath = folder.prefix ? `${folder.prefix}/${name}` : name;
+        if (mimeType === "application/vnd.google-apps.folder") {
+          if (visited.size + queue.length < maxFolders) {
+            queue.push({ id, prefix: filePath });
+          }
+          continue;
+        }
+
+        let kind: DriveDeliverableKind | null = null;
+        if (mimeType === "application/vnd.google-apps.document") {
+          kind = "google_doc";
+        } else if (mimeType === "application/vnd.google-apps.spreadsheet") {
+          kind = "google_sheet";
+        }
+
+        if (kind) {
+          const modifiedTime =
+            typeof item.modifiedTime === "string" && item.modifiedTime
+              ? item.modifiedTime
+              : new Date().toISOString();
+          files.push({
+            id,
+            name,
+            filePath,
+            kind,
+            modifiedTime,
+          });
+        }
+      }
+
+      if (!data.nextPageToken) {
+        break;
+      }
+      pageToken = data.nextPageToken;
+    }
+  }
+
+  return files;
+}
+
+export async function exportDriveWorkspaceFile(
+  driveApiBase: string,
+  accessToken: string,
+  fileId: string,
+  exportMimeType: "text/plain" | "text/csv",
+): Promise<string> {
+  const base = driveApiBase.replace(/\/+$/, "");
+  const res = await fetch(
+    `${base}/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportMimeType)}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  );
+
+  if (!res.ok) {
+    throw mapDriveHttpError(res.status, "exporting Google Workspace file");
   }
 
   const text = await res.text();

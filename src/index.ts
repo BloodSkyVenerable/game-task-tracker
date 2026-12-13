@@ -18,6 +18,10 @@ import {
 } from "./connections";
 import { checkDatabaseStatus } from "./db";
 import {
+  handleListDriveDocs,
+  handleSyncDriveDocs,
+} from "./drive-docs";
+import {
   handleListSyncRuns,
   handleSyncNotion,
 } from "./notion";
@@ -38,6 +42,10 @@ import {
   handleLogHpEvent,
   handleLogQuest,
 } from "./quests";
+import {
+  handleSyncAll,
+  runScheduledDailySync,
+} from "./sync";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -193,6 +201,18 @@ export default {
       return handleGetSkillBook(request, env);
     }
 
+    if (url.pathname === "/api/sync/drive-docs" && request.method === "POST") {
+      return handleSyncDriveDocs(request, env);
+    }
+
+    if (url.pathname === "/api/drive-docs" && request.method === "GET") {
+      return handleListDriveDocs(request, env);
+    }
+
+    if (url.pathname === "/api/sync/all" && request.method === "POST") {
+      return handleSyncAll(request, env);
+    }
+
     if (url.pathname === "/api/status" && request.method === "GET") {
       const cf = (request as RequestWithCf).cf;
       const database = await checkDatabaseStatus(env.DB);
@@ -200,7 +220,7 @@ export default {
       return jsonResponse({
         ok: true,
         app: "Game Task Tracker",
-        version: "0.2.2",
+        version: "0.2.3",
         runtime: "Cloudflare Workers",
         serverTimeUtc: new Date().toISOString(),
         edge: {
@@ -213,13 +233,14 @@ export default {
         dailySync: {
           cron: "0 6 * * *",
           timezone: "UTC",
-          description: "Daily auto-sync at 06:00 UTC (skeleton active)",
+          description:
+            "Daily auto-sync at 06:00 UTC (live: Notion + Obsidian + Docs/Sheets)",
         },
         partyMode: "2-player co-op & rivalry (BYOK)",
         connectors: {
           notion: "live (Quest Board sync — API 2025-09-03)",
           obsidianDrive: "live (Zettelkasten Skill Book via Drive)",
-          googleDocsSheets: "planned",
+          googleDocsSheets: "live (Docs word milestones & Sheets CSV)",
           hevyTraining: "planned",
           nutritionBridge: "planned (iOS/Android Health Webhook)",
           aiJudge: "planned (BYOK Gemini / OpenAI / Ollama)",
@@ -240,14 +261,7 @@ export default {
     return env.ASSETS.fetch(request);
   },
 
-  async scheduled(controller: ScheduledController, _env: Env, _ctx: ExecutionContext): Promise<void> {
-    console.log(
-      JSON.stringify({
-        event: "daily_sync_triggered",
-        cron: controller.cron,
-        scheduledTime: new Date(controller.scheduledTime).toISOString(),
-        status: "placeholder_noop",
-      }),
-    );
+  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await runScheduledDailySync(env, new Date(controller.scheduledTime).toISOString());
   },
 } satisfies ExportedHandler<Env>;
